@@ -51,19 +51,21 @@ BEGIN
 END;
 $$;
 
--- 1. Usuario anon nao pode ler colaboradores
+-- 1. Usuario anon nao pode ler colaboradores (bloqueado por REVOKE de tabela)
 SET LOCAL ROLE anon;
-SELECT is(
-    (SELECT count(*)::int FROM public.colaboradores),
-    0,
-    '1: anon nao enxerga nenhum registro em colaboradores'
+SELECT throws_ok(
+    $$SELECT count(*) FROM public.colaboradores$$,
+    '42501',
+    NULL,
+    '1: anon recebe permission denied ao tentar ler colaboradores'
 );
 
--- 2. Usuario anon nao pode ler logs_auditoria
-SELECT is(
-    (SELECT count(*)::int FROM public.logs_auditoria),
-    0,
-    '2: anon nao enxerga nenhum registro em logs_auditoria'
+-- 2. Usuario anon nao pode ler logs_auditoria (bloqueado por REVOKE de tabela)
+SELECT throws_ok(
+    $$SELECT count(*) FROM public.logs_auditoria$$,
+    '42501',
+    NULL,
+    '2: anon recebe permission denied ao tentar ler logs_auditoria'
 );
 
 -- 3. Usuario anon nao pode executar registrar_auditoria
