@@ -1,29 +1,33 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { type NextRequest } from "next/server";
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/infra/supabase/server";
+import {
+  findColaboradorByAuthUserId,
+  recordColaboradorAudit,
+} from "@/modules/colaboradores/repository";
+import { extractRequestMeta, isSameOrigin, jsonNoStore } from "@/shared/http";
+import { checkRateLimit } from "@/shared/rate-limit";
 
 const loginSchema = z.object({
   email: z.string().trim().email(),
-  password: z.string().min(6),
+  password: z.string().min(1),
 });
-
-function isSameOrigin(request: NextRequest): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return true;
-  const host = request.headers.get("host");
-  if (!host) return false;
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
-}
 
 export async function POST(request: NextRequest) {
   if (!isSameOrigin(request)) {
-    return NextResponse.json(
-      { error: "Origem nao autorizada." },
-      { status: 403, headers: { "Cache-Control": "private, no-store" } }
+    return jsonNoStore({ error: "Origem nao autorizada." }, 403);
+  }
+
+  const meta = extractRequestMeta(request);
+  const rateKey = `login:${meta.enderecoIp ?? "unknown"}`;
+  const rate = checkRateLimit(rateKey, 10, 60_000);
+  if (!rate.allowed) {
+    return jsonNoStore(
+      {
+        error: "Muitas tentativas de login. Aguarde antes de tentar novamente.",
+        retry_after_seconds: rate.retryAfterSeconds,
+      },
+      429
     );
   }
 
@@ -31,35 +35,62 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json(
-      { error: "Corpo da requisicao invalido." },
-      { status: 400, headers: { "Cache-Control": "private, no-store" } }
-    );
+    return jsonNoStore({ error: "Corpo da requisicao invalido." }, 400);
   }
 
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Informe um e-mail valido e senha." },
-      { status: 400, headers: { "Cache-Control": "private, no-store" } }
-    );
+    return jsonNoStore({ error: "Credenciais invalidas." }, 401);
   }
 
   const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.signInWithPassword({
+  const { data: authData, error } = await supabase.auth.signInWithPassword({
     email: parsed.data.email.toLowerCase(),
     password: parsed.data.password,
   });
 
-  if (error) {
-    return NextResponse.json(
-      { error: "Credenciais invalidas." },
-      { status: 401, headers: { "Cache-Control": "private, no-store" } }
+  if (error || !authData.user) {
+    return jsonNoStore({ error: "Credenciais invalidas." }, 401);
+  }
+
+  const { data: colaborador, error: dbError } =
+    await findColaboradorByAuthUserId(supabase, authData.user.id);
+
+  if (dbError || !colaborador || colaborador.status !== "ativo") {
+    try {
+      await recordColaboradorAudit(supabase, {
+        acao: "login_bloqueado",
+        entidade: "autenticacao",
+        sucesso: false,
+        detalhes: { motivo: "colaborador_inativo_ou_nao_vinculado" },
+        enderecoIp: meta.enderecoIp,
+        userAgent: meta.userAgent,
+        requestId: meta.requestId,
+      });
+    } catch {
+      // Prossegue para garantir revogacao imediata do cookie
+    }
+
+    await supabase.auth.signOut();
+
+    return jsonNoStore(
+      {
+        error: "Acesso bloqueado: colaborador inativo ou nao cadastrado.",
+        request_id: meta.requestId,
+      },
+      403
     );
   }
 
-  return NextResponse.json(
-    { ok: true },
-    { status: 200, headers: { "Cache-Control": "private, no-store" } }
-  );
+  await recordColaboradorAudit(supabase, {
+    acao: "login_sucesso",
+    entidade: "autenticacao",
+    entidadeId: colaborador.id,
+    sucesso: true,
+    enderecoIp: meta.enderecoIp,
+    userAgent: meta.userAgent,
+    requestId: meta.requestId,
+  });
+
+  return jsonNoStore({ ok: true }, 200);
 }

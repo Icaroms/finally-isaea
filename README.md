@@ -42,10 +42,24 @@ npm run build
 npm run dev
 ```
 
-3. Endpoints iniciais do Walking Skeleton:
+3. Endpoints e telas disponíveis até a Fatia 1:
    - `GET /api/health` → retorna `200 { "status": "ok" }`
    - `GET /api/me` → retorna `401` sem sessão ou `200` com dados do colaborador ativo via cookie `HttpOnly` e RLS
    - `GET /login` → tela de acesso fechado (sem cadastro público)
+   - `GET /mfa` → ativação de TOTP e elevação de sessão para `aal2`
+   - `GET /equipe` → gestão de colaboradores (convite, alteração de papel e offboarding imediato; exige `admin` com `aal2`)
+
+4. Testes automatizados (Vitest):
+
+```powershell
+npm run test
+```
+
+5. Provisionamento do primeiro administrador (em ambiente novo com `SUPABASE_SERVICE_ROLE_KEY` via variáveis de ambiente):
+
+```powershell
+node scripts/bootstrap-admin.mjs
+```
 
 ## Fluxo com Git Worktrees
 

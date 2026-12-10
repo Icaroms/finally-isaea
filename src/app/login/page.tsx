@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
 interface MeResponse {
@@ -99,6 +100,20 @@ export default function LoginPage() {
                 <dd className="inline">{colaborador.status}</dd>
               </div>
             </dl>
+            <div className="flex gap-2">
+              <Link
+                href="/mfa"
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-center text-xs font-medium text-slate-800 transition hover:bg-slate-50"
+              >
+                Verificar MFA
+              </Link>
+              <Link
+                href="/equipe"
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-center text-xs font-medium text-slate-800 transition hover:bg-slate-50"
+              >
+                Gestao da Equipe
+              </Link>
+            </div>
             <button
               type="button"
               onClick={handleLogout}
