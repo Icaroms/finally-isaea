@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { getPublicSupabaseEnv } from "@/infra/env";
 
+const PROTECTED_UI_PATHS = ["/equipe", "/mfa"];
+
 function applySecurityHeaders(response: NextResponse) {
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("X-Frame-Options", "DENY");
@@ -45,7 +47,19 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const pathname = request.nextUrl.pathname;
+  const isProtectedPath = PROTECTED_UI_PATHS.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+
+  if (isProtectedPath && !user) {
+    const redirectUrl = new URL("/login", request.url);
+    return applySecurityHeaders(NextResponse.redirect(redirectUrl));
+  }
 
   return applySecurityHeaders(response);
 }

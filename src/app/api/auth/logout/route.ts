@@ -1,31 +1,42 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/infra/supabase/server";
-
-function isSameOrigin(request: NextRequest): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return true;
-  const host = request.headers.get("host");
-  if (!host) return false;
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
-}
+import { recordColaboradorAudit } from "@/modules/colaboradores/repository";
+import { extractRequestMeta, isSameOrigin, jsonNoStore } from "@/shared/http";
 
 export async function POST(request: NextRequest) {
   if (!isSameOrigin(request)) {
-    return NextResponse.json(
-      { error: "Origem nao autorizada." },
-      { status: 403, headers: { "Cache-Control": "private, no-store" } }
+    return jsonNoStore({ error: "Origem nao autorizada." }, 403);
+  }
+
+  const meta = extractRequestMeta(request);
+  const supabase = await createSupabaseServerClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (user) {
+    try {
+      await recordColaboradorAudit(supabase, {
+        acao: "logout",
+        entidade: "autenticacao",
+        sucesso: true,
+        enderecoIp: meta.enderecoIp,
+        userAgent: meta.userAgent,
+        requestId: meta.requestId,
+      });
+    } catch {
+      // Nao impede logout se usuario estiver sem vinculo ativo
+    }
+  }
+
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    return jsonNoStore(
+      { error: "Falha ao encerrar sessao.", request_id: meta.requestId },
+      500
     );
   }
 
-  const supabase = await createSupabaseServerClient();
-  await supabase.auth.signOut();
-
-  return NextResponse.json(
-    { ok: true },
-    { status: 200, headers: { "Cache-Control": "private, no-store" } }
-  );
+  return jsonNoStore({ ok: true }, 200);
 }
