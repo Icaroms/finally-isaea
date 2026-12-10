@@ -4,6 +4,11 @@ Plataforma web interna para escritórios previdenciários construída em arquite
 
 - **Repositório remoto:** https://github.com/Icaroms/finally-isaea
 - **Estruturação e parecer técnico inicial:** [docs/00-estruturacao-e-parecer-critico.md](./docs/00-estruturacao-e-parecer-critico.md)
+- **Decisões Arquiteturais (ADRs):**
+  - [ADR-0001: Stack e Topologia de Monólito Modular](./docs/adr/0001-stack-e-topologia-monolito-modular.md)
+  - [ADR-0002: Autenticação Fechada, Cookies HttpOnly e RLS](./docs/adr/0002-autenticacao-fechada-cookies-httponly-e-rls.md)
+  - [ADR-0003: Modelagem Clientes vs Casos, Soft Delete e Auditoria](./docs/adr/0003-modelagem-clientes-vs-casos-soft-delete-e-auditoria.md)
+  - [ADR-0004: Pipeline Seguro de Documentos e `StorageService`](./docs/adr/0004-pipeline-documentos-direct-to-storage-e-storage-service.md)
 
 ## Stack Alvo
 
@@ -17,9 +22,30 @@ Plataforma web interna para escritórios previdenciários construída em arquite
 ```text
 finally-isaea/
 ├── .env.example              # Contrato de variáveis de ambiente (sem segredos)
+├── .github/workflows/        # Integração Contínua (lint, typecheck, build)
 ├── docs/                     # Documentação viva e ADRs (docs/adr/)
-└── scripts/                  # Scripts PowerShell para worktrees, limpeza e pré-publicação
+├── scripts/                  # Scripts PowerShell para worktrees, limpeza e pré-publicação
+├── src/                      # Aplicação Next.js App Router (BFF, rotas e infraestrutura)
+└── supabase/                 # Migrations SQL puras, testes pgTAP de RLS e seed sintético
 ```
+
+## Execução Local (Desenvolvimento e Testes)
+
+1. Copie `.env.example` para `.env.local` e preencha `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` do ambiente Staging/Local.
+2. Instale as dependências e valide qualidade:
+
+```powershell
+npm ci
+npm run lint
+npm run typecheck
+npm run build
+npm run dev
+```
+
+3. Endpoints iniciais do Walking Skeleton:
+   - `GET /api/health` → retorna `200 { "status": "ok" }`
+   - `GET /api/me` → retorna `401` sem sessão ou `200` com dados do colaborador ativo via cookie `HttpOnly` e RLS
+   - `GET /login` → tela de acesso fechado (sem cadastro público)
 
 ## Fluxo com Git Worktrees
 
