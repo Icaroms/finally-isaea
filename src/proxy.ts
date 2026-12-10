@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { getPublicSupabaseEnv } from "@/infra/env";
 
-const PROTECTED_UI_PATHS = ["/equipe", "/mfa"];
+const PROTECTED_UI_PATHS = ["/casos", "/equipe", "/mfa"];
 
 function applySecurityHeaders(response: NextResponse) {
   response.headers.set("X-Content-Type-Options", "nosniff");

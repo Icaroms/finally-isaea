@@ -102,6 +102,12 @@ export default function LoginPage() {
             </dl>
             <div className="flex gap-2">
               <Link
+                href="/casos"
+                className="flex-1 rounded-lg bg-slate-900 px-3 py-2 text-center text-xs font-medium text-white transition hover:bg-slate-800"
+              >
+                Casos
+              </Link>
+              <Link
                 href="/mfa"
                 className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-center text-xs font-medium text-slate-800 transition hover:bg-slate-50"
               >
@@ -111,7 +117,7 @@ export default function LoginPage() {
                 href="/equipe"
                 className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-center text-xs font-medium text-slate-800 transition hover:bg-slate-50"
               >
-                Gestao da Equipe
+                Equipe
               </Link>
             </div>
             <button
