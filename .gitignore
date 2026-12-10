@@ -1,0 +1,26 @@
+# Variáveis de ambiente (nunca commitar segredos reais)
+.env
+.env.*
+!.env.example
+
+# Dependências e builds
+node_modules/
+.next/
+out/
+dist/
+build/
+
+# Testes e relatórios
+coverage/
+playwright-report/
+test-results/
+
+# Supabase local temporário
+supabase/.temp/
+
+# Arquivos temporários e SO
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
