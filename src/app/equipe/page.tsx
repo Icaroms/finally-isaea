@@ -282,6 +282,12 @@ export default function EquipePage() {
         </div>
         <div className="flex items-center gap-3 text-xs font-medium">
           <Link
+            href="/casos"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-700 hover:bg-slate-50"
+          >
+            Casos
+          </Link>
+          <Link
             href="/mfa"
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-700 hover:bg-slate-50"
           >

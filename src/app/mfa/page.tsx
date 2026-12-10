@@ -184,12 +184,20 @@ export default function MfaPage() {
           <h1 className="text-xl font-semibold text-slate-900">
             Autenticacao em Dois Fatores (MFA)
           </h1>
-          <Link
-            href="/equipe"
-            className="text-xs font-medium text-slate-700 underline hover:text-slate-900"
-          >
-            Ir para Equipe
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link
+              href="/casos"
+              className="text-xs font-medium text-slate-700 underline hover:text-slate-900"
+            >
+              Casos
+            </Link>
+            <Link
+              href="/equipe"
+              className="text-xs font-medium text-slate-700 underline hover:text-slate-900"
+            >
+              Equipe
+            </Link>
+          </div>
         </div>
 
         <p className="mt-1 text-sm text-slate-600">

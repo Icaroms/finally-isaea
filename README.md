@@ -42,12 +42,14 @@ npm run build
 npm run dev
 ```
 
-3. Endpoints e telas disponíveis até a Fatia 1:
+3. Endpoints e telas disponíveis até a Fatia 2:
    - `GET /api/health` → retorna `200 { "status": "ok" }`
    - `GET /api/me` → retorna `401` sem sessão ou `200` com dados do colaborador ativo via cookie `HttpOnly` e RLS
    - `GET /login` → tela de acesso fechado (sem cadastro público)
    - `GET /mfa` → ativação de TOTP e elevação de sessão para `aal2`
    - `GET /equipe` → gestão de colaboradores (convite, alteração de papel e offboarding imediato; exige `admin` com `aal2`)
+   - `GET /casos` → tabela operacional de clientes (1:N casos previdenciários), filtros rápidos, busca por Nome/CPF/NB e drawer de prazos/exigências INSS
+   - APIs de domínio: `/api/clientes`, `/api/clientes/[id]/excluir`, `/api/casos`, `/api/casos/[id]`, `/api/casos/[id]/excluir`, `/api/casos/[id]/prazos`, `/api/prazos/[id]` e `/api/colaboradores/resumo`
 
 4. Testes automatizados (Vitest):
 
