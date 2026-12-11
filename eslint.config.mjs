@@ -10,7 +10,13 @@ void __dirname;
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
-  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),
+  globalIgnores([
+    ".next/**",
+    "out/**",
+    "build/**",
+    "next-env.d.ts",
+    "public/pdf.worker.min.mjs",
+  ]),
 ]);
 
 export default eslintConfig;

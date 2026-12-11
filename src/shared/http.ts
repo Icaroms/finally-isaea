@@ -14,14 +14,15 @@ function getAllowedOrigins(request: NextRequest): Set<string> {
   try {
     allowed.add(new URL(getPublicSupabaseEnv().appUrl).origin);
   } catch {
-    // Fallback abaixo usa host da requisicao quando appUrl nao estiver parseavel
+    // Fallback abaixo ocorre apenas fora de producao
   }
 
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  const proto = request.headers.get("x-forwarded-proto") ?? (process.env.NODE_ENV === "production" ? "https" : "http");
-  if (host) {
-    allowed.add(`${proto}://${host}`);
-    if (process.env.NODE_ENV !== "production") {
+  if (process.env.NODE_ENV !== "production") {
+    const host =
+      request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+    const proto = request.headers.get("x-forwarded-proto") ?? "http";
+    if (host) {
+      allowed.add(`${proto}://${host}`);
       allowed.add(`http://${host}`);
       allowed.add(`https://${host}`);
     }
@@ -75,6 +76,7 @@ export function jsonNoStore<T>(data: T, status = 200): NextResponse<T> {
     status,
     headers: {
       "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

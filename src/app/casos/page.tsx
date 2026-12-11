@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { CaseWorkspaceDrawer } from "@/modules/casos/components/CaseWorkspaceDrawer";
 import { getSaoPauloDateIso } from "@/shared/dates";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 
@@ -34,16 +35,6 @@ interface CasoItem {
   responsavel_id: string | null;
   responsavel_nome: string | null;
   responsavel_status?: string | null;
-}
-
-interface PrazoItem {
-  id: string;
-  caso_id: string;
-  tipo: string;
-  titulo: string;
-  descricao: string | null;
-  data_limite: string;
-  status: "pendente" | "concluido" | "cancelado";
 }
 
 interface ApiErrorPayload {
@@ -90,15 +81,6 @@ const STATUS_CASO = [
   { value: "arquivado", label: "Arquivado" },
 ];
 
-const TIPOS_PRAZO = [
-  { value: "exigencia_inss", label: "Exigencia INSS" },
-  { value: "pericia_medica", label: "Pericia Medica" },
-  { value: "avaliacao_social", label: "Avaliacao Social" },
-  { value: "audiencia", label: "Audiencia" },
-  { value: "prazo_recursal", label: "Prazo Recursal" },
-  { value: "outro", label: "Outro" },
-];
-
 function getPrazoBadgeClass(prazoIso: string | null): string {
   if (!prazoIso) return "bg-slate-100 text-slate-600";
   const today = getSaoPauloDateIso(0);
@@ -124,6 +106,7 @@ async function queryWorkspaceData(
   ok: boolean;
   status: number;
   error?: string;
+  actorPapel: string | null;
   casos: CasoItem[];
   clientes: ClienteItem[];
   colaboradores: ColaboradorResumo[];
@@ -136,7 +119,7 @@ async function queryWorkspaceData(
   if (clienteSearch.trim()) clientesParams.set("q", clienteSearch.trim());
   clientesParams.set("limit", "50");
 
-  const [casosRes, clientesRes, colabRes] = await Promise.all([
+  const [casosRes, clientesRes, colabRes, meRes] = await Promise.all([
     fetchJsonSafe<ApiErrorPayload & { casos?: CasoItem[] }>(
       `/api/casos?${casosParams.toString()}`,
       { cache: "no-store" }
@@ -148,6 +131,7 @@ async function queryWorkspaceData(
     fetchJsonSafe<
       ApiErrorPayload & { colaboradores?: ColaboradorResumo[] }
     >("/api/colaboradores/resumo", { cache: "no-store" }),
+    fetchJsonSafe<{ papel?: string }>("/api/me", { cache: "no-store" }),
   ]);
 
   if (!casosRes.ok) {
@@ -155,6 +139,7 @@ async function queryWorkspaceData(
       ok: false,
       status: casosRes.status,
       error: formatError("Falha ao carregar casos.", casosRes.data),
+      actorPapel: meRes.ok ? (meRes.data?.papel ?? null) : null,
       casos: [],
       clientes: [],
       colaboradores: [],
@@ -166,6 +151,7 @@ async function queryWorkspaceData(
       ok: false,
       status: clientesRes.status,
       error: formatError("Falha ao carregar lista de clientes.", clientesRes.data),
+      actorPapel: meRes.ok ? (meRes.data?.papel ?? null) : null,
       casos: casosRes.data?.casos ?? [],
       clientes: [],
       colaboradores: [],
@@ -177,6 +163,7 @@ async function queryWorkspaceData(
       ok: false,
       status: colabRes.status,
       error: formatError("Falha ao carregar lista de equipe.", colabRes.data),
+      actorPapel: meRes.ok ? (meRes.data?.papel ?? null) : null,
       casos: casosRes.data?.casos ?? [],
       clientes: clientesRes.data?.clientes ?? [],
       colaboradores: [],
@@ -186,30 +173,11 @@ async function queryWorkspaceData(
   return {
     ok: true,
     status: 200,
+    actorPapel: meRes.ok ? (meRes.data?.papel ?? null) : null,
     casos: casosRes.data?.casos ?? [],
     clientes: clientesRes.data?.clientes ?? [],
     colaboradores: colabRes.data?.colaboradores ?? [],
   };
-}
-
-async function queryPrazos(casoId: string): Promise<{
-  ok: boolean;
-  error?: string;
-  prazos: PrazoItem[];
-}> {
-  const res = await fetchJsonSafe<
-    ApiErrorPayload & { prazos?: PrazoItem[] }
-  >(`/api/casos/${casoId}/prazos`, { cache: "no-store" });
-
-  if (!res.ok) {
-    return {
-      ok: false,
-      error: formatError("Erro ao listar prazos.", res.data),
-      prazos: [],
-    };
-  }
-
-  return { ok: true, prazos: res.data?.prazos ?? [] };
 }
 
 export default function CasosPage() {
@@ -245,13 +213,8 @@ export default function CasosPage() {
   const [casoRespId, setCasoRespId] = useState("");
   const [savingCaso, setSavingCaso] = useState(false);
 
+  const [actorPapel, setActorPapel] = useState<string | null>(null);
   const [selectedCasoId, setSelectedCasoId] = useState<string | null>(null);
-  const [prazos, setPrazos] = useState<PrazoItem[]>([]);
-  const [loadingPrazos, setLoadingPrazos] = useState(false);
-  const [prazoTipo, setPrazoTipo] = useState("exigencia_inss");
-  const [prazoTitulo, setPrazoTitulo] = useState("");
-  const [prazoData, setPrazoData] = useState("");
-  const [savingPrazo, setSavingPrazo] = useState(false);
 
   const selectedCaso =
     casos.find((c) => c.id === selectedCasoId) ?? null;
@@ -276,6 +239,7 @@ export default function CasosPage() {
         setFeedback(result.error ?? null);
       } else {
         setAuthStatus(null);
+        setActorPapel(result.actorPapel);
         setCasos(result.casos);
         syncClientesState(result.clientes);
         setColaboradores(result.colaboradores);
@@ -298,6 +262,7 @@ export default function CasosPage() {
           setFeedback(result.error ?? null);
         } else {
           setAuthStatus(null);
+          setActorPapel(result.actorPapel);
           setCasos(result.casos);
           syncClientesState(result.clientes);
           setColaboradores(result.colaboradores);
@@ -309,19 +274,6 @@ export default function CasosPage() {
       active = false;
     };
   }, [activeQuery, filtro, clienteSearchActive, syncClientesState]);
-
-  async function openPrazosDrawer(casoId: string) {
-    setSelectedCasoId(casoId);
-    setLoadingPrazos(true);
-    const res = await queryPrazos(casoId);
-    if (!res.ok) {
-      setFeedback(res.error ?? null);
-      setPrazos([]);
-    } else {
-      setPrazos(res.prazos);
-    }
-    setLoadingPrazos(false);
-  }
 
   async function handleCreateCliente(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -416,59 +368,6 @@ export default function CasosPage() {
       return;
     }
 
-    await reloadData(activeQuery, filtro, clienteSearchActive);
-  }
-
-  async function handleCreatePrazo(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selectedCasoId) return;
-
-    setSavingPrazo(true);
-    setFeedback(null);
-
-    const res = await fetchJsonSafe<ApiErrorPayload>(
-      `/api/casos/${selectedCasoId}/prazos`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tipo: prazoTipo,
-          titulo: prazoTitulo,
-          data_limite: prazoData,
-        }),
-      }
-    );
-
-    setSavingPrazo(false);
-    if (!res.ok) {
-      setFeedback(formatError("Falha ao registrar prazo.", res.data));
-      return;
-    }
-
-    setPrazoTitulo("");
-    setPrazoData("");
-    await openPrazosDrawer(selectedCasoId);
-    await reloadData(activeQuery, filtro, clienteSearchActive);
-  }
-
-  async function handleUpdatePrazoStatus(
-    prazoId: string,
-    status: "pendente" | "concluido" | "cancelado"
-  ) {
-    if (!selectedCasoId) return;
-
-    const res = await fetchJsonSafe<ApiErrorPayload>(`/api/prazos/${prazoId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-
-    if (!res.ok) {
-      setFeedback(formatError("Falha ao atualizar prazo.", res.data));
-      return;
-    }
-
-    await openPrazosDrawer(selectedCasoId);
     await reloadData(activeQuery, filtro, clienteSearchActive);
   }
 
@@ -864,10 +763,10 @@ export default function CasosPage() {
                       <td className="px-4 py-3 text-right">
                         <button
                           type="button"
-                          onClick={() => void openPrazosDrawer(caso.id)}
+                          onClick={() => setSelectedCasoId(caso.id)}
                           className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
                         >
-                          Prazos / Exigencias
+                          Dossie / Docs
                         </button>
                       </td>
                     </tr>
@@ -880,125 +779,16 @@ export default function CasosPage() {
       )}
 
       {selectedCaso ? (
-        <aside className="fixed inset-y-0 right-0 z-30 flex w-full max-w-md flex-col border-l border-slate-200 bg-white p-6 shadow-xl">
-          <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Prazos e Exigencias
-              </h2>
-              <p className="text-xs text-slate-600">
-                {selectedCaso.cliente_nome} — {selectedCaso.titulo}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500">
-                Proximo prazo fatal: {selectedCaso.prazo_fatal ?? "Sem prazo"}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSelectedCasoId(null)}
-              className="rounded border border-slate-300 px-2.5 py-1 text-xs text-slate-700"
-            >
-              Fechar
-            </button>
-          </div>
-
-          <form
-            onSubmit={handleCreatePrazo}
-            className="mt-4 space-y-3 border-b border-slate-200 pb-4"
-          >
-            <select
-              value={prazoTipo}
-              onChange={(e) => setPrazoTipo(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            >
-              {TIPOS_PRAZO.map((tp) => (
-                <option key={tp.value} value={tp.value}>
-                  {tp.label}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              required
-              minLength={3}
-              value={prazoTitulo}
-              onChange={(e) => setPrazoTitulo(e.target.value)}
-              placeholder="Descricao objetiva (ex.: Cumprir exigencia PPP)"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <div className="flex gap-2">
-              <input
-                type="date"
-                required
-                value={prazoData}
-                onChange={(e) => setPrazoData(e.target.value)}
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
-              />
-              <button
-                type="submit"
-                disabled={savingPrazo}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60"
-              >
-                {savingPrazo ? "Salvando..." : "Adicionar"}
-              </button>
-            </div>
-          </form>
-
-          <div className="mt-4 flex-1 space-y-3 overflow-y-auto">
-            {loadingPrazos ? (
-              <p className="text-xs text-slate-500">Carregando prazos...</p>
-            ) : prazos.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                Nenhum prazo ou exigencia registrado neste caso.
-              </p>
-            ) : (
-              prazos.map((pz) => (
-                <div
-                  key={pz.id}
-                  className="rounded-lg border border-slate-200 p-3 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900">
-                      {pz.titulo}
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 ${
-                        pz.status === "pendente"
-                          ? getPrazoBadgeClass(pz.data_limite)
-                          : "bg-emerald-100 text-emerald-800"
-                      }`}
-                    >
-                      {pz.data_limite} • {pz.status}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-slate-500">{pz.tipo}</p>
-                  {pz.status === "pendente" ? (
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleUpdatePrazoStatus(pz.id, "concluido")
-                        }
-                        className="rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-800"
-                      >
-                        Concluir
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleUpdatePrazoStatus(pz.id, "cancelado")
-                        }
-                        className="rounded border border-slate-300 px-2.5 py-1 text-[11px] text-slate-700"
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              ))
-            )}
-          </div>
-        </aside>
+        <CaseWorkspaceDrawer
+          key={selectedCaso.id}
+          caso={selectedCaso}
+          actorPapel={actorPapel}
+          onClose={() => setSelectedCasoId(null)}
+          onReloadCasos={() =>
+            reloadData(activeQuery, filtro, clienteSearchActive)
+          }
+          onFeedback={setFeedback}
+        />
       ) : null}
     </main>
   );

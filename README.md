@@ -42,14 +42,16 @@ npm run build
 npm run dev
 ```
 
-3. Endpoints e telas disponíveis até a Fatia 2:
+3. Endpoints e telas disponíveis até a Fatia 3 (Fase 1 completa):
    - `GET /api/health` → retorna `200 { "status": "ok" }`
    - `GET /api/me` → retorna `401` sem sessão ou `200` com dados do colaborador ativo via cookie `HttpOnly` e RLS
    - `GET /login` → tela de acesso fechado (sem cadastro público)
    - `GET /mfa` → ativação de TOTP e elevação de sessão para `aal2`
    - `GET /equipe` → gestão de colaboradores (convite, alteração de papel e offboarding imediato; exige `admin` com `aal2`)
-   - `GET /casos` → tabela operacional de clientes (1:N casos previdenciários), filtros rápidos, busca por Nome/CPF/NB e drawer de prazos/exigências INSS
-   - APIs de domínio: `/api/clientes`, `/api/clientes/[id]/excluir`, `/api/casos`, `/api/casos/[id]`, `/api/casos/[id]/excluir`, `/api/casos/[id]/prazos`, `/api/prazos/[id]` e `/api/colaboradores/resumo`
+   - `GET /casos` → tabela operacional de clientes (1:N casos previdenciários), filtros rápidos, busca por Nome/CPF/NB e dossiê lateral com **Prazos/Exigências INSS**, **Timeline Interna** e **Documentos Privados em Split-View (`pdf.js` + imagens)**
+   - APIs de domínio:
+     - Clientes, Casos e Prazos: `/api/clientes`, `/api/clientes/[id]/excluir`, `/api/casos`, `/api/casos/[id]`, `/api/casos/[id]/excluir`, `/api/casos/[id]/prazos`, `/api/prazos/[id]`, `/api/prazos/[id]/excluir`, `/api/colaboradores/resumo`
+     - Timeline Interna e Documentos (`StorageService`): `/api/casos/[id]/chat`, `/api/chat/[id]`, `/api/chat/[id]/excluir`, `/api/casos/[id]/documentos`, `/api/documentos/upload-init`, `/api/documentos/[id]/confirm`, `/api/documentos/[id]/acesso`, `/api/documentos/[id]/excluir`
 
 4. Testes automatizados (Vitest):
 
@@ -83,3 +85,4 @@ Cada sessão/feature trabalha isolada em um *worktree* irmão (`..\finally-isaea
 - **`scripts/worktree.ps1`**: cria, lista, remove e limpa referências de *worktrees* de sessão.
 - **`scripts/clean-temp.ps1`**: remove artefatos temporários e de teste (`coverage`, `playwright-report`, `test-results`, `.next/cache`, `*.tmp`, `*.bak`, `*.log`).
 - **`scripts/pre-publish-check.ps1`**: valida ausência de `.env` rastreado, varre arquivos por padrões de segredos, lista worktrees ativos e exibe resumo das alterações antes de publicar.
+- **`scripts/cleanup-pending-uploads.mjs`**: expurga uploads com `status_upload = 'pendente'` expirados (> 24h) e respectivos objetos órfãos no Storage com trilha em `logs_auditoria`.
