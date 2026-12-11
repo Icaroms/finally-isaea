@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
+  BeneficioConcreto,
   BeneficioPrevidenciario,
   MesaAtendimento,
   TelefoneTipo,
@@ -131,7 +132,8 @@ export async function finalizarAtendimentoRpc(
   supabase: SupabaseClient,
   atendimentoId: string,
   resumo: string | null,
-  encaminharMesa: MesaAtendimento | null
+  encaminharMesa: MesaAtendimento | null,
+  beneficiosAvaliados: BeneficioConcreto[] | null = null
 ): Promise<{
   data: {
     id: string;
@@ -148,6 +150,10 @@ export async function finalizarAtendimentoRpc(
       p_atendimento_id: atendimentoId,
       p_resumo: resumo,
       p_encaminhar_mesa: encaminharMesa,
+      p_beneficios_avaliados:
+        beneficiosAvaliados && beneficiosAvaliados.length > 0
+          ? beneficiosAvaliados
+          : null,
     }
   );
 

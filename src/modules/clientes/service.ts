@@ -147,6 +147,7 @@ export async function createCliente(
     telefone_acompanhante: input.telefone_acompanhante ?? null,
     nome_acompanhante: input.nome_acompanhante ?? null,
     vinculo_acompanhante: input.vinculo_acompanhante ?? null,
+    telefones_adicionais: input.telefones_adicionais ?? [],
     email: input.email ?? null,
     observacoes_gerais: input.observacoes_gerais ?? null,
     cadunico_status: cadStatus,
@@ -157,6 +158,7 @@ export async function createCliente(
     cid_principal: input.cid_principal ?? null,
     cids_secundarios: input.cids_secundarios ?? [],
     beneficio_interesse: input.beneficio_interesse ?? null,
+    beneficios_avaliados: input.beneficios_avaliados ?? [],
     criado_por: actor.id,
   });
 
@@ -254,6 +256,7 @@ export async function updateCliente(
     "telefone_acompanhante",
     "nome_acompanhante",
     "vinculo_acompanhante",
+    "telefones_adicionais",
     "email",
     "observacoes_gerais",
     "cadunico_status",
@@ -263,6 +266,7 @@ export async function updateCliente(
     "cid_principal",
     "cids_secundarios",
     "beneficio_interesse",
+    "beneficios_avaliados",
   ];
 
   for (const key of fields) {

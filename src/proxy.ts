@@ -70,6 +70,7 @@ export async function proxy(request: NextRequest) {
             sameSite: "lax",
             secure: process.env.NODE_ENV === "production",
             path: "/",
+            maxAge: value ? (options?.maxAge ?? 60 * 60 * 24 * 7) : 0,
           })
         );
       },

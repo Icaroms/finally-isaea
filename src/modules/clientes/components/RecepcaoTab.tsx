@@ -6,6 +6,7 @@ import {
   BENEFICIOS_PREVIDENCIARIOS,
   formatCpfInput,
   formatDurationMs,
+  formatPhoneInput,
   getBeneficioShortLabel,
   getMesaLabel,
   isCadUnicoDesatualizado,
@@ -16,8 +17,13 @@ import {
   type BeneficioPrevidenciario,
   type CadUnicoStatus,
   type MesaAtendimento,
+  type TelefoneAdicional,
   type TelefoneTipo,
 } from "@/shared/previdenciario";
+import {
+  RichMessageContent,
+  RichMessageEditor,
+} from "@/modules/clientes/components/RichMessageBox";
 import {
   Alert,
   Badge,
@@ -58,7 +64,7 @@ export function RecepcaoTab({
   const [selectedExisting, setSelectedExisting] =
     useState<ClientePublicDTO | null>(null);
   const [quickMesa, setQuickMesa] = useState<MesaAtendimento>("consultor");
-  const [quickBeneficio, setQuickBeneficio] = useState<string>("");
+  const [quickBeneficio, setQuickBeneficio] = useState<string>("avaliar");
   const [quickObs, setQuickObs] = useState("");
   const [checkingIn, setCheckingIn] = useState(false);
 
@@ -69,12 +75,12 @@ export function RecepcaoTab({
   const [dataNascimento, setDataNascimento] = useState("");
   const [telefone, setTelefone] = useState("");
   const [telefoneTipo, setTelefoneTipo] = useState<TelefoneTipo>("titular");
-  const [nomeAcompanhante, setNomeAcompanhante] = useState("");
-  const [vinculoAcompanhante, setVinculoAcompanhante] = useState("");
-  const [telefoneAcompanhante, setTelefoneAcompanhante] = useState("");
-  const [beneficio, setBeneficio] = useState<string>("");
-  const [cadUnicoStatus, setCadUnicoStatus] =
-    useState<CadUnicoStatus>("nao_informado");
+  const [telefonesAdicionais, setTelefonesAdicionais] = useState<
+    TelefoneAdicional[]
+  >([]);
+  const [beneficio, setBeneficio] = useState<string>("avaliar");
+  const [cadUnicoNaoTem, setCadUnicoNaoTem] = useState(false);
+  const [cadUnicoNaoSabeData, setCadUnicoNaoSabeData] = useState(false);
   const [cadUnicoData, setCadUnicoData] = useState("");
   const [indicadorModo, setIndicadorModo] = useState<
     "nenhum" | "fixo" | "avulso"
@@ -114,6 +120,14 @@ export function RecepcaoTab({
     () => suggestBeneficiosByBirthDate(dataNascimento),
     [dataNascimento]
   );
+
+  const cadUnicoStatus: CadUnicoStatus = cadUnicoNaoTem
+    ? "nao_possui"
+    : cadUnicoNaoSabeData
+      ? "possui_sem_data"
+      : cadUnicoData
+        ? "possui"
+        : "nao_informado";
 
   const cadUnicoAlert = useMemo(
     () => isCadUnicoDesatualizado(cadUnicoStatus, cadUnicoData),
@@ -255,9 +269,9 @@ export function RecepcaoTab({
           data_nascimento: dataNascimento || null,
           telefone: telefone.trim() || null,
           telefone_tipo: telefoneTipo,
-          nome_acompanhante: nomeAcompanhante.trim() || null,
-          vinculo_acompanhante: vinculoAcompanhante.trim() || null,
-          telefone_acompanhante: telefoneAcompanhante.trim() || null,
+          telefones_adicionais: telefonesAdicionais.filter(
+            (t) => t.numero.replace(/\D/g, "").length >= 8
+          ),
           cadunico_status: cadUnicoStatus,
           cadunico_ultima_atualizacao:
             cadUnicoStatus === "possui" ? cadUnicoData || null : null,
@@ -266,7 +280,7 @@ export function RecepcaoTab({
             indicadorModo === "avulso" ? indicadorAvulso.trim() || null : null,
           cid_principal: cidPrincipal.trim() || null,
           cids_secundarios: cidsSecundarios,
-          beneficio_interesse: (beneficio || null) as BeneficioPrevidenciario | null,
+          beneficio_interesse: (beneficio || "avaliar") as BeneficioPrevidenciario,
         }),
       });
 
@@ -312,11 +326,10 @@ export function RecepcaoTab({
       setDataNascimento("");
       setTelefone("");
       setTelefoneTipo("titular");
-      setNomeAcompanhante("");
-      setVinculoAcompanhante("");
-      setTelefoneAcompanhante("");
-      setBeneficio("");
-      setCadUnicoStatus("nao_informado");
+      setTelefonesAdicionais([]);
+      setBeneficio("avaliar");
+      setCadUnicoNaoTem(false);
+      setCadUnicoNaoSabeData(false);
       setCadUnicoData("");
       setIndicadorModo("nenhum");
       setIndicadorId("");
@@ -456,7 +469,9 @@ export function RecepcaoTab({
                             variant={isSelected ? "primary" : "secondary"}
                             onClick={() => {
                               setSelectedExisting(item);
-                              setQuickBeneficio(item.beneficio_interesse ?? "");
+                              setQuickBeneficio(
+                                item.beneficio_interesse ?? "avaliar"
+                              );
                             }}
                           >
                             {isSelected ? "Selecionado" : "Colocar na fila"}
@@ -506,7 +521,7 @@ export function RecepcaoTab({
                   </div>
                   <div>
                     <FieldLabel htmlFor="quick-beneficio">
-                      Beneficio foco (opcional)
+                      Tipo de beneficio
                     </FieldLabel>
                     <Select
                       id="quick-beneficio"
@@ -514,7 +529,6 @@ export function RecepcaoTab({
                       onChange={(e) => setQuickBeneficio(e.target.value)}
                       className="mt-1"
                     >
-                      <option value="">Nao especificado</option>
                       {BENEFICIOS_PREVIDENCIARIOS.map((b) => (
                         <option key={b.value} value={b.value}>
                           {b.label}
@@ -525,15 +539,18 @@ export function RecepcaoTab({
                 </div>
                 <div>
                   <FieldLabel htmlFor="quick-obs">
-                    Observacao da recepcao (opcional)
+                    Observacao da recepcao (sera salva no historico de mensagens
+                    do cliente)
                   </FieldLabel>
-                  <Input
-                    id="quick-obs"
-                    value={quickObs}
-                    onChange={(e) => setQuickObs(e.target.value)}
-                    placeholder="Ex: Trouxe laudos recentes, pagamento de parcela, etc."
-                    className="mt-1"
-                  />
+                  <div className="mt-1">
+                    <RichMessageEditor
+                      id="quick-obs"
+                      rows={3}
+                      value={quickObs}
+                      onChange={setQuickObs}
+                      placeholder="Elabore observacoes, checklist de documentos trazidos, recados para o comercial..."
+                    />
+                  </div>
                 </div>
                 <div className="flex justify-end">
                   <Button type="submit" disabled={checkingIn}>
@@ -631,76 +648,135 @@ export function RecepcaoTab({
                   </div>
                 ) : null}
 
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <FieldLabel htmlFor="novo-tel">
-                      Telefone principal
-                    </FieldLabel>
-                    <Input
-                      id="novo-tel"
-                      value={telefone}
-                      onChange={(e) => setTelefone(e.target.value)}
-                      placeholder="(11) 99999-9999"
-                      className="mt-1"
-                    />
+                {/* Telefones formatados + botao '+' para adicionais */}
+                <div className="space-y-2.5">
+                  <div className="grid gap-3 sm:grid-cols-12">
+                    <div className="sm:col-span-6">
+                      <FieldLabel htmlFor="novo-tel">
+                        Telefone principal
+                      </FieldLabel>
+                      <Input
+                        id="novo-tel"
+                        inputMode="tel"
+                        maxLength={15}
+                        value={telefone}
+                        onChange={(e) =>
+                          setTelefone(formatPhoneInput(e.target.value))
+                        }
+                        placeholder="(11) 99999-9999"
+                        className="mt-1 font-mono"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <FieldLabel htmlFor="novo-tel-tipo">
+                        Titularidade
+                      </FieldLabel>
+                      <Select
+                        id="novo-tel-tipo"
+                        value={telefoneTipo}
+                        onChange={(e) =>
+                          setTelefoneTipo(e.target.value as TelefoneTipo)
+                        }
+                        className="mt-1"
+                      >
+                        <option value="titular">Titular</option>
+                        <option value="acompanhante">Acompanhante</option>
+                      </Select>
+                    </div>
+                    <div className="flex items-end sm:col-span-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        title="Adicionar outro telefone"
+                        disabled={telefonesAdicionais.length >= 10}
+                        onClick={() =>
+                          setTelefonesAdicionais((prev) => [
+                            ...prev,
+                            {
+                              numero: "",
+                              tipo: "acompanhante",
+                              nome: "",
+                              vinculo: "",
+                            },
+                          ])
+                        }
+                        className="w-full"
+                      >
+                        + Tel
+                      </Button>
+                    </div>
                   </div>
-                  <div>
-                    <FieldLabel htmlFor="novo-tel-tipo">
-                      Este telefone pertence ao:
-                    </FieldLabel>
-                    <Select
-                      id="novo-tel-tipo"
-                      value={telefoneTipo}
-                      onChange={(e) =>
-                        setTelefoneTipo(e.target.value as TelefoneTipo)
-                      }
-                      className="mt-1"
-                    >
-                      <option value="titular">Titular (proprio cliente)</option>
-                      <option value="acompanhante">
-                        Acompanhante / Familiar
-                      </option>
-                    </Select>
-                  </div>
-                </div>
 
-                <div className="grid gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-3 sm:grid-cols-3">
-                  <div>
-                    <FieldLabel htmlFor="novo-acomp-nome">
-                      Nome acompanhante (opc.)
-                    </FieldLabel>
-                    <Input
-                      id="novo-acomp-nome"
-                      value={nomeAcompanhante}
-                      onChange={(e) => setNomeAcompanhante(e.target.value)}
-                      placeholder="Nome"
-                      className="mt-1"
-                    />
-                  </div>
-                  <div>
-                    <FieldLabel htmlFor="novo-acomp-vinc">
-                      Vinculo (opc.)
-                    </FieldLabel>
-                    <Input
-                      id="novo-acomp-vinc"
-                      value={vinculoAcompanhante}
-                      onChange={(e) => setVinculoAcompanhante(e.target.value)}
-                      placeholder="Filho(a), conjuge..."
-                      className="mt-1"
-                    />
-                  </div>
-                  <div>
-                    <FieldLabel htmlFor="novo-acomp-tel">
-                      Tel. acompanhante (opc.)
-                    </FieldLabel>
-                    <Input
-                      id="novo-acomp-tel"
-                      value={telefoneAcompanhante}
-                      onChange={(e) => setTelefoneAcompanhante(e.target.value)}
-                      placeholder="(11) 98888-8888"
-                      className="mt-1"
-                    />
-                  </div>
+                  {telefonesAdicionais.map((extra, idx) => (
+                    <div
+                      key={idx}
+                      className="grid gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-2.5 sm:grid-cols-12"
+                    >
+                      <div className="sm:col-span-4">
+                        <Input
+                          inputMode="tel"
+                          maxLength={15}
+                          value={extra.numero}
+                          onChange={(e) => {
+                            const formatted = formatPhoneInput(e.target.value);
+                            setTelefonesAdicionais((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, numero: formatted } : item
+                              )
+                            );
+                          }}
+                          placeholder="(11) 98888-8888"
+                          className="font-mono text-xs"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <Select
+                          value={extra.tipo}
+                          onChange={(e) => {
+                            const nextTipo = e.target.value as TelefoneTipo;
+                            setTelefonesAdicionais((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, tipo: nextTipo } : item
+                              )
+                            );
+                          }}
+                          className="text-xs"
+                        >
+                          <option value="titular">Titular</option>
+                          <option value="acompanhante">Acompanhante</option>
+                        </Select>
+                      </div>
+                      <div className="sm:col-span-3">
+                        <Input
+                          value={extra.nome ?? ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setTelefonesAdicionais((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, nome: val } : item
+                              )
+                            );
+                          }}
+                          placeholder="Nome / Vinculo"
+                          className="text-xs"
+                        />
+                      </div>
+                      <div className="flex items-center justify-end sm:col-span-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTelefonesAdicionais((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            )
+                          }
+                          className="text-xs font-medium text-red-600 hover:underline dark:text-red-400"
+                        >
+                          Remover
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -714,7 +790,6 @@ export function RecepcaoTab({
                       onChange={(e) => setBeneficio(e.target.value)}
                       className="mt-1"
                     >
-                      <option value="">Selecionar beneficio...</option>
                       {BENEFICIOS_PREVIDENCIARIOS.map((b) => (
                         <option key={b.value} value={b.value}>
                           {b.label}
@@ -744,44 +819,55 @@ export function RecepcaoTab({
                   </div>
                 </div>
 
-                {/* Cadastro Unico */}
-                <div className="grid gap-3 sm:grid-cols-2">
+                {/* Cadastro Unico: Data direta + 2 checkboxes */}
+                <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] p-3">
                   <div>
-                    <FieldLabel htmlFor="novo-cadunico">
-                      Cadastro Unico (CadUnico)
+                    <FieldLabel htmlFor="novo-cadunico-data">
+                      Ultima atualizacao do Cadastro Unico (CadUnico)
                     </FieldLabel>
-                    <Select
-                      id="novo-cadunico"
-                      value={cadUnicoStatus}
-                      onChange={(e) => {
-                        const val = e.target.value as CadUnicoStatus;
-                        setCadUnicoStatus(val);
-                        if (val !== "possui") setCadUnicoData("");
-                      }}
-                      className="mt-1"
-                    >
-                      <option value="nao_informado">Nao informado</option>
-                      <option value="nao_possui">
-                        Nao possui Cadastro Unico
-                      </option>
-                      <option value="possui">Possui Cadastro Unico</option>
-                    </Select>
+                    <Input
+                      id="novo-cadunico-data"
+                      type="date"
+                      disabled={cadUnicoNaoTem || cadUnicoNaoSabeData}
+                      value={cadUnicoData}
+                      onChange={(e) => setCadUnicoData(e.target.value)}
+                      className="mt-1 disabled:opacity-50"
+                    />
                   </div>
-                  {cadUnicoStatus === "possui" ? (
-                    <div>
-                      <FieldLabel htmlFor="novo-cadunico-data">
-                        Ultima atualizacao CadUnico *
-                      </FieldLabel>
-                      <Input
-                        id="novo-cadunico-data"
-                        type="date"
-                        required
-                        value={cadUnicoData}
-                        onChange={(e) => setCadUnicoData(e.target.value)}
-                        className="mt-1"
+                  <div className="flex flex-wrap gap-4 text-xs text-[var(--text-secondary)]">
+                    <label className="inline-flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={cadUnicoNaoTem}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setCadUnicoNaoTem(checked);
+                          if (checked) {
+                            setCadUnicoNaoSabeData(false);
+                            setCadUnicoData("");
+                          }
+                        }}
+                        className="h-4 w-4 rounded border-[var(--border-strong)]"
                       />
-                    </div>
-                  ) : null}
+                      <span>Nao tem Cadastro Unico</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={cadUnicoNaoSabeData}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setCadUnicoNaoSabeData(checked);
+                          if (checked) {
+                            setCadUnicoNaoTem(false);
+                            setCadUnicoData("");
+                          }
+                        }}
+                        className="h-4 w-4 rounded border-[var(--border-strong)]"
+                      />
+                      <span>Nao sabe a data da ultima atualizacao</span>
+                    </label>
+                  </div>
                 </div>
 
                 {cadUnicoAlert ? (
@@ -912,15 +998,18 @@ export function RecepcaoTab({
 
                 <div>
                   <FieldLabel htmlFor="novo-obs-rec">
-                    Observacao da recepcao (opcional)
+                    Observacao da recepcao (sera salva no historico de mensagens
+                    do cliente)
                   </FieldLabel>
-                  <Input
-                    id="novo-obs-rec"
-                    value={observacaoRecepcao}
-                    onChange={(e) => setObservacaoRecepcao(e.target.value)}
-                    placeholder="Ex: Cliente trouxe documentos medicos e RG"
-                    className="mt-1"
-                  />
+                  <div className="mt-1">
+                    <RichMessageEditor
+                      id="novo-obs-rec"
+                      rows={4}
+                      value={observacaoRecepcao}
+                      onChange={setObservacaoRecepcao}
+                      placeholder="Elabore observacoes, checklist de documentos, negrito (**texto**), listas..."
+                    />
+                  </div>
                 </div>
 
                 <div className="flex justify-end gap-2">
@@ -1019,9 +1108,11 @@ export function RecepcaoTab({
                             </Badge>
                           ) : null}
                           {item.observacao_recepcao ? (
-                            <span className="text-[11px] text-[var(--text-secondary)]">
-                              {item.observacao_recepcao}
-                            </span>
+                            <div className="mt-1 w-full rounded-md bg-[var(--surface-card)] px-2.5 py-1.5">
+                              <RichMessageContent
+                                content={item.observacao_recepcao}
+                              />
+                            </div>
                           ) : null}
                         </div>
                         <button

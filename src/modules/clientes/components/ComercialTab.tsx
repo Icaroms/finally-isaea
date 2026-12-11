@@ -3,12 +3,18 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
+  BENEFICIOS_CONCRETOS,
   formatDurationMs,
   getBeneficioShortLabel,
   getMesaLabel,
   MESAS_ATENDIMENTO,
+  type BeneficioConcreto,
   type MesaAtendimento,
 } from "@/shared/previdenciario";
+import {
+  RichMessageContent,
+  RichMessageEditor,
+} from "@/modules/clientes/components/RichMessageBox";
 import {
   Alert,
   Badge,
@@ -41,6 +47,9 @@ export function ComercialTab({
   );
   const [resumo, setResumo] = useState("");
   const [encaminharMesa, setEncaminharMesa] = useState<string>("");
+  const [beneficiosAvaliados, setBeneficiosAvaliados] = useState<
+    BeneficioConcreto[]
+  >([]);
   const [finishing, setFinishing] = useState(false);
   const [feedback, setFeedback] = useState<{
     tone: "success" | "error" | "warning";
@@ -116,6 +125,7 @@ export function ComercialTab({
           body: JSON.stringify({
             resumo_atendimento: resumo.trim() || null,
             encaminhar_mesa: encaminharMesa || null,
+            beneficios_avaliados: beneficiosAvaliados,
           }),
         }
       );
@@ -139,6 +149,7 @@ export function ComercialTab({
       setFinishTarget(null);
       setResumo("");
       setEncaminharMesa("");
+      setBeneficiosAvaliados([]);
       await onRefresh();
     } finally {
       setFinishing(false);
@@ -273,9 +284,9 @@ export function ComercialTab({
                       ) : null}
                     </div>
                     {item.observacao_recepcao ? (
-                      <p className="mt-2 rounded-md bg-[var(--surface-card)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)]">
-                        {item.observacao_recepcao}
-                      </p>
+                      <div className="mt-2 rounded-md bg-[var(--surface-card)] px-2.5 py-1.5">
+                        <RichMessageContent content={item.observacao_recepcao} />
+                      </div>
                     ) : null}
                     <div className="mt-3 flex justify-end">
                       <Button
@@ -351,6 +362,12 @@ export function ComercialTab({
                           setFinishTarget(item);
                           setResumo("");
                           setEncaminharMesa("");
+                          const pre =
+                            item.beneficio_foco &&
+                            item.beneficio_foco !== "avaliar"
+                              ? [item.beneficio_foco as BeneficioConcreto]
+                              : [];
+                          setBeneficiosAvaliados(pre);
                         }}
                       >
                         Finalizar / Encaminhar
@@ -409,9 +426,9 @@ export function ComercialTab({
                       {formatDurationMs(durMs)}
                     </p>
                     {item.resumo_atendimento ? (
-                      <p className="mt-2 rounded-md bg-[var(--surface-card)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)]">
-                        {item.resumo_atendimento}
-                      </p>
+                      <div className="mt-2 rounded-md bg-[var(--surface-card)] px-2.5 py-1.5">
+                        <RichMessageContent content={item.resumo_atendimento} />
+                      </div>
                     ) : null}
                   </div>
                 );
@@ -443,17 +460,50 @@ export function ComercialTab({
 
             <form onSubmit={handleFinalizar} className="mt-4 space-y-4">
               <div>
+                <FieldLabel>
+                  Beneficio(s) avaliado(s) para o cliente (selecione 1 ou mais)
+                </FieldLabel>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {BENEFICIOS_CONCRETOS.map((b) => {
+                    const checked = beneficiosAvaliados.includes(b.value);
+                    return (
+                      <button
+                        key={b.value}
+                        type="button"
+                        onClick={() =>
+                          setBeneficiosAvaliados((prev) =>
+                            checked
+                              ? prev.filter((item) => item !== b.value)
+                              : [...prev, b.value]
+                          )
+                        }
+                        className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                          checked
+                            ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                        }`}
+                      >
+                        {checked ? "✓ " : ""}
+                        {b.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
                 <FieldLabel htmlFor="finish-resumo">
                   Resumo do atendimento (opcional)
                 </FieldLabel>
-                <textarea
-                  id="finish-resumo"
-                  rows={3}
-                  value={resumo}
-                  onChange={(e) => setResumo(e.target.value)}
-                  placeholder="Principais orientacoes, documentos solicitados ou proximos passos..."
-                  className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-ring)]"
-                />
+                <div className="mt-1">
+                  <RichMessageEditor
+                    id="finish-resumo"
+                    rows={3}
+                    value={resumo}
+                    onChange={setResumo}
+                    placeholder="Principais orientacoes, documentos solicitados ou proximos passos..."
+                  />
+                </div>
               </div>
 
               <div>

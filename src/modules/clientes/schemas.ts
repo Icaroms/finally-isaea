@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isValidCpf, normalizeCpf } from "@/shared/cpf";
 import { getSaoPauloDateIso } from "@/shared/dates";
 import {
+  BENEFICIO_CONCRETO_VALUES,
   BENEFICIO_VALUES,
   CADUNICO_STATUS_VALUES,
   isValidCid10,
@@ -45,6 +46,13 @@ const cidsSecundariosSchema = z
   .transform((arr) => Array.from(new Set(arr)))
   .optional();
 
+const telefoneAdicionalSchema = z.object({
+  numero: z.string().trim().min(8, "Telefone adicional invalido.").max(30),
+  tipo: z.enum(TELEFONE_TIPO_VALUES).default("acompanhante"),
+  nome: z.preprocess(emptyToNull, z.string().trim().max(120).nullable().optional()),
+  vinculo: z.preprocess(emptyToNull, z.string().trim().max(60).nullable().optional()),
+});
+
 const clienteExtFieldsShape = {
   telefone_tipo: z.enum(TELEFONE_TIPO_VALUES).optional(),
   telefone_acompanhante: z.preprocess(
@@ -59,6 +67,10 @@ const clienteExtFieldsShape = {
     emptyToNull,
     z.string().trim().max(60, "Vinculo do acompanhante excede 60 caracteres.").nullable().optional()
   ),
+  telefones_adicionais: z
+    .array(telefoneAdicionalSchema)
+    .max(10, "Limite maximo de 10 telefones adicionais.")
+    .optional(),
   cadunico_status: z.enum(CADUNICO_STATUS_VALUES).optional(),
   cadunico_ultima_atualizacao: isoDateOptionalSchema.refine(
     (val) => !val || val <= getSaoPauloDateIso(0),
@@ -84,6 +96,11 @@ const clienteExtFieldsShape = {
     emptyToNull,
     z.enum(BENEFICIO_VALUES).nullable().optional()
   ),
+  beneficios_avaliados: z
+    .array(z.enum(BENEFICIO_CONCRETO_VALUES))
+    .max(12, "Limite maximo de 12 beneficios.")
+    .transform((arr) => Array.from(new Set(arr)))
+    .optional(),
 };
 
 export const createClienteSchema = z

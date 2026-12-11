@@ -5,6 +5,7 @@ import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_PREVIDENCIARIOS,
   calculateAgeFromIsoDate,
+  formatPhoneInput,
   getBeneficioShortLabel,
   getTagAtendimentoLabel,
   isCadUnicoDesatualizado,
@@ -14,8 +15,13 @@ import {
   type BeneficioPrevidenciario,
   type CadUnicoStatus,
   type TagAtendimento,
+  type TelefoneAdicional,
   type TelefoneTipo,
 } from "@/shared/previdenciario";
+import {
+  RichMessageContent,
+  RichMessageEditor,
+} from "@/modules/clientes/components/RichMessageBox";
 import {
   Alert,
   Badge,
@@ -83,13 +89,13 @@ export function CarteiraClientesTab({
   const [editNasc, setEditNasc] = useState("");
   const [editTel, setEditTel] = useState("");
   const [editTelTipo, setEditTelTipo] = useState<TelefoneTipo>("titular");
-  const [editAcompNome, setEditAcompNome] = useState("");
-  const [editAcompVinc, setEditAcompVinc] = useState("");
-  const [editAcompTel, setEditAcompTel] = useState("");
+  const [editTelefonesAdicionais, setEditTelefonesAdicionais] = useState<
+    TelefoneAdicional[]
+  >([]);
   const [editEmail, setEditEmail] = useState("");
   const [editBeneficio, setEditBeneficio] = useState("");
-  const [editCadStatus, setEditCadStatus] =
-    useState<CadUnicoStatus>("nao_informado");
+  const [editCadNaoTem, setEditCadNaoTem] = useState(false);
+  const [editCadNaoSabeData, setEditCadNaoSabeData] = useState(false);
   const [editCadData, setEditCadData] = useState("");
   const [editIndModo, setEditIndModo] = useState<"nenhum" | "fixo" | "avulso">(
     "nenhum"
@@ -191,12 +197,11 @@ export function CarteiraClientesTab({
     setEditNasc(item.data_nascimento ?? "");
     setEditTel(item.telefone ?? "");
     setEditTelTipo(item.telefone_tipo ?? "titular");
-    setEditAcompNome(item.nome_acompanhante ?? "");
-    setEditAcompVinc(item.vinculo_acompanhante ?? "");
-    setEditAcompTel(item.telefone_acompanhante ?? "");
+    setEditTelefonesAdicionais(item.telefones_adicionais ?? []);
     setEditEmail(item.email ?? "");
     setEditBeneficio(item.beneficio_interesse ?? "");
-    setEditCadStatus(item.cadunico_status ?? "nao_informado");
+    setEditCadNaoTem(item.cadunico_status === "nao_possui");
+    setEditCadNaoSabeData(item.cadunico_status === "possui_sem_data");
     setEditCadData(item.cadunico_ultima_atualizacao ?? "");
     if (item.indicador_id) {
       setEditIndModo("fixo");
@@ -268,6 +273,14 @@ export function CarteiraClientesTab({
     setSavingFicha(true);
     setDrawerFeedback(null);
     try {
+      const editCadStatus: CadUnicoStatus = editCadNaoTem
+        ? "nao_possui"
+        : editCadNaoSabeData
+          ? "possui_sem_data"
+          : editCadData
+            ? "possui"
+            : "nao_informado";
+
       const res = await fetchJsonSafe<{
         cliente?: Partial<CarteiraClienteDTO>;
         error?: string;
@@ -279,9 +292,9 @@ export function CarteiraClientesTab({
           data_nascimento: editNasc || null,
           telefone: editTel.trim() || null,
           telefone_tipo: editTelTipo,
-          nome_acompanhante: editAcompNome.trim() || null,
-          vinculo_acompanhante: editAcompVinc.trim() || null,
-          telefone_acompanhante: editAcompTel.trim() || null,
+          telefones_adicionais: editTelefonesAdicionais.filter(
+            (t) => t.numero.replace(/\D/g, "").length >= 8
+          ),
           email: editEmail.trim() || null,
           beneficio_interesse:
             (editBeneficio || null) as BeneficioPrevidenciario | null,
@@ -442,6 +455,10 @@ export function CarteiraClientesTab({
                         <div className="mt-1">
                           {cl.cadunico_status === "nao_possui" ? (
                             <Badge tone="neutral">Sem CadUnico</Badge>
+                          ) : cl.cadunico_status === "possui_sem_data" ? (
+                            <Badge tone="warning">
+                              CadUnico (data desconhecida)
+                            </Badge>
                           ) : cl.cadunico_status === "possui" ? (
                             <Badge tone={cadAlert ? "warning" : "success"}>
                               CadUnico: {cl.cadunico_ultima_atualizacao}
@@ -580,13 +597,12 @@ export function CarteiraClientesTab({
                       </div>
                     </div>
 
-                    <textarea
+                    <RichMessageEditor
                       rows={3}
                       required
                       value={novaMensagem}
-                      onChange={(e) => setNovaMensagem(e.target.value)}
+                      onChange={setNovaMensagem}
                       placeholder="Ex: Cliente compareceu para pagamento da parcela / acerto financeiro / entrega de laudo..."
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-ring)]"
                     />
 
                     <div className="flex justify-end">
@@ -627,9 +643,9 @@ export function CarteiraClientesTab({
                               {new Date(msg.criado_em).toLocaleString("pt-BR")}
                             </span>
                           </div>
-                          <p className="mt-2 whitespace-pre-wrap text-sm leading-5 text-[var(--text-secondary)]">
-                            {msg.mensagem}
-                          </p>
+                          <div className="mt-2">
+                            <RichMessageContent content={msg.mensagem} />
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -683,12 +699,18 @@ export function CarteiraClientesTab({
                       </Select>
                     </div>
                     <div>
-                      <FieldLabel htmlFor="edit-tel">Telefone</FieldLabel>
+                      <FieldLabel htmlFor="edit-tel">
+                        Telefone principal
+                      </FieldLabel>
                       <Input
                         id="edit-tel"
+                        inputMode="tel"
+                        maxLength={15}
                         value={editTel}
-                        onChange={(e) => setEditTel(e.target.value)}
-                        className="mt-1"
+                        onChange={(e) =>
+                          setEditTel(formatPhoneInput(e.target.value))
+                        }
+                        className="mt-1 font-mono"
                       />
                     </div>
                     <div>
@@ -707,40 +729,104 @@ export function CarteiraClientesTab({
                         <option value="acompanhante">Acompanhante</option>
                       </Select>
                     </div>
-                    <div>
-                      <FieldLabel htmlFor="edit-acomp-nome">
-                        Nome acompanhante
-                      </FieldLabel>
-                      <Input
-                        id="edit-acomp-nome"
-                        value={editAcompNome}
-                        onChange={(e) => setEditAcompNome(e.target.value)}
-                        className="mt-1"
-                      />
+                    <div className="sm:col-span-2">
+                      <div className="flex items-center justify-between">
+                        <FieldLabel>Telefones adicionais</FieldLabel>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={editTelefonesAdicionais.length >= 10}
+                          onClick={() =>
+                            setEditTelefonesAdicionais((prev) => [
+                              ...prev,
+                              {
+                                numero: "",
+                                tipo: "acompanhante",
+                                nome: "",
+                                vinculo: "",
+                              },
+                            ])
+                          }
+                        >
+                          + Adicionar telefone
+                        </Button>
+                      </div>
+                      <div className="mt-2 space-y-2">
+                        {editTelefonesAdicionais.map((extra, idx) => (
+                          <div
+                            key={idx}
+                            className="grid gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-2 sm:grid-cols-12"
+                          >
+                            <div className="sm:col-span-4">
+                              <Input
+                                inputMode="tel"
+                                maxLength={15}
+                                value={extra.numero}
+                                onChange={(e) => {
+                                  const f = formatPhoneInput(e.target.value);
+                                  setEditTelefonesAdicionais((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, numero: f } : item
+                                    )
+                                  );
+                                }}
+                                placeholder="(11) 98888-8888"
+                                className="font-mono text-xs"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <Select
+                                value={extra.tipo}
+                                onChange={(e) => {
+                                  const t = e.target.value as TelefoneTipo;
+                                  setEditTelefonesAdicionais((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, tipo: t } : item
+                                    )
+                                  );
+                                }}
+                                className="text-xs"
+                              >
+                                <option value="titular">Titular</option>
+                                <option value="acompanhante">
+                                  Acompanhante
+                                </option>
+                              </Select>
+                            </div>
+                            <div className="sm:col-span-3">
+                              <Input
+                                value={extra.nome ?? ""}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setEditTelefonesAdicionais((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, nome: v } : item
+                                    )
+                                  );
+                                }}
+                                placeholder="Nome / Vinculo"
+                                className="text-xs"
+                              />
+                            </div>
+                            <div className="flex items-center justify-end sm:col-span-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditTelefonesAdicionais((prev) =>
+                                    prev.filter((_, i) => i !== idx)
+                                  )
+                                }
+                                className="text-xs font-medium text-red-600 hover:underline dark:text-red-400"
+                              >
+                                Remover
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                    <div>
-                      <FieldLabel htmlFor="edit-acomp-vinc">
-                        Vinculo acompanhante
-                      </FieldLabel>
-                      <Input
-                        id="edit-acomp-vinc"
-                        value={editAcompVinc}
-                        onChange={(e) => setEditAcompVinc(e.target.value)}
-                        className="mt-1"
-                      />
-                    </div>
-                    <div>
-                      <FieldLabel htmlFor="edit-acomp-tel">
-                        Telefone acompanhante
-                      </FieldLabel>
-                      <Input
-                        id="edit-acomp-tel"
-                        value={editAcompTel}
-                        onChange={(e) => setEditAcompTel(e.target.value)}
-                        className="mt-1"
-                      />
-                    </div>
-                    <div>
+                    <div className="sm:col-span-2">
                       <FieldLabel htmlFor="edit-email">E-mail</FieldLabel>
                       <Input
                         id="edit-email"
@@ -752,40 +838,55 @@ export function CarteiraClientesTab({
                     </div>
                   </div>
 
-                  {/* CadUnico */}
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  {/* CadUnico: Data direta + 2 checkboxes */}
+                  <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] p-3">
                     <div>
-                      <FieldLabel htmlFor="edit-cad">Cadastro Unico</FieldLabel>
-                      <Select
-                        id="edit-cad"
-                        value={editCadStatus}
-                        onChange={(e) => {
-                          const v = e.target.value as CadUnicoStatus;
-                          setEditCadStatus(v);
-                          if (v !== "possui") setEditCadData("");
-                        }}
-                        className="mt-1"
-                      >
-                        <option value="nao_informado">Nao informado</option>
-                        <option value="nao_possui">Nao possui</option>
-                        <option value="possui">Possui</option>
-                      </Select>
+                      <FieldLabel htmlFor="edit-cad-data">
+                        Ultima atualizacao do Cadastro Unico (CadUnico)
+                      </FieldLabel>
+                      <Input
+                        id="edit-cad-data"
+                        type="date"
+                        disabled={editCadNaoTem || editCadNaoSabeData}
+                        value={editCadData}
+                        onChange={(e) => setEditCadData(e.target.value)}
+                        className="mt-1 disabled:opacity-50"
+                      />
                     </div>
-                    {editCadStatus === "possui" ? (
-                      <div>
-                        <FieldLabel htmlFor="edit-cad-data">
-                          Ultima atualizacao CadUnico
-                        </FieldLabel>
-                        <Input
-                          id="edit-cad-data"
-                          type="date"
-                          required
-                          value={editCadData}
-                          onChange={(e) => setEditCadData(e.target.value)}
-                          className="mt-1"
+                    <div className="flex flex-wrap gap-4 text-xs text-[var(--text-secondary)]">
+                      <label className="inline-flex cursor-pointer items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={editCadNaoTem}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setEditCadNaoTem(checked);
+                            if (checked) {
+                              setEditCadNaoSabeData(false);
+                              setEditCadData("");
+                            }
+                          }}
+                          className="h-4 w-4 rounded border-[var(--border-strong)]"
                         />
-                      </div>
-                    ) : null}
+                        <span>Nao tem Cadastro Unico</span>
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={editCadNaoSabeData}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setEditCadNaoSabeData(checked);
+                            if (checked) {
+                              setEditCadNaoTem(false);
+                              setEditCadData("");
+                            }
+                          }}
+                          className="h-4 w-4 rounded border-[var(--border-strong)]"
+                        />
+                        <span>Nao sabe a data da ultima atualizacao</span>
+                      </label>
+                    </div>
                   </div>
 
                   {/* Indicador */}

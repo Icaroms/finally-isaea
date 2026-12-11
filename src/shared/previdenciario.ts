@@ -1,6 +1,6 @@
 import { getSaoPauloDateIso } from "@/shared/dates";
 
-export const BENEFICIOS_PREVIDENCIARIOS = [
+export const BENEFICIOS_CONCRETOS = [
   { value: "B87_bpc_deficiencia", label: "BPC 87 (Deficiencia)", shortLabel: "BPC 87" },
   { value: "B88_bpc_idoso", label: "BPC 88 (Idoso 65+)", shortLabel: "BPC 88" },
   { value: "B31_auxilio_incapacidade", label: "Auxilio-Doenca (B31)", shortLabel: "Aux. Doenca" },
@@ -13,6 +13,21 @@ export const BENEFICIOS_PREVIDENCIARIOS = [
   { value: "revisao", label: "Revisao de Beneficio", shortLabel: "Revisao" },
   { value: "planejamento", label: "Planejamento Previdenciario", shortLabel: "Planejamento" },
   { value: "outro", label: "Outro Beneficio", shortLabel: "Outro" },
+] as const;
+
+export type BeneficioConcreto = (typeof BENEFICIOS_CONCRETOS)[number]["value"];
+
+export const BENEFICIO_CONCRETO_VALUES = BENEFICIOS_CONCRETOS.map(
+  (item) => item.value
+) as [BeneficioConcreto, ...BeneficioConcreto[]];
+
+export const BENEFICIOS_PREVIDENCIARIOS = [
+  {
+    value: "avaliar",
+    label: "Avaliar tipo de beneficio (Comercial)",
+    shortLabel: "Avaliar",
+  },
+  ...BENEFICIOS_CONCRETOS,
 ] as const;
 
 export type BeneficioPrevidenciario =
@@ -63,12 +78,31 @@ export const CADUNICO_STATUS_VALUES = [
   "nao_informado",
   "nao_possui",
   "possui",
+  "possui_sem_data",
 ] as const;
 
 export type CadUnicoStatus = (typeof CADUNICO_STATUS_VALUES)[number];
 
 export const TELEFONE_TIPO_VALUES = ["titular", "acompanhante"] as const;
 export type TelefoneTipo = (typeof TELEFONE_TIPO_VALUES)[number];
+
+export interface TelefoneAdicional {
+  numero: string;
+  tipo: TelefoneTipo;
+  nome?: string | null;
+  vinculo?: string | null;
+}
+
+export function formatPhoneInput(value: string): string {
+  const digits = value.replace(/\D/g, "").slice(0, 11);
+  if (digits.length === 0) return "";
+  if (digits.length <= 2) return `(${digits}`;
+  if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+  if (digits.length <= 10) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  }
+  return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7, 11)}`;
+}
 
 export const CID10_REGEX = /^[A-Z][0-9]{2}(\.[0-9A-Z]{1,2})?$/;
 

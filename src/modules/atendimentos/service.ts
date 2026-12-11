@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { insertChatRecord } from "@/modules/chat/repository";
 import { recordDomainAudit, tryRecordDomainAudit } from "@/shared/audit";
 import type { RequestMeta } from "@/shared/http";
 import {
@@ -91,6 +92,18 @@ export async function createAtendimentoRecepcao(
     );
   }
 
+  if (data.observacao_recepcao) {
+    await insertChatRecord(supabase, {
+      cliente_id: data.cliente_id,
+      caso_id: null,
+      mensagem: data.observacao_recepcao,
+      tipo_evento: "atendimento_cliente",
+      tag_atendimento: "atendimento",
+      fixada: false,
+      criado_por: actor.id,
+    });
+  }
+
   await recordDomainAudit(supabase, {
     acao: "criar_atendimento_recepcao",
     entidade: "atendimentos_recepcao",
@@ -171,7 +184,8 @@ export async function finalizarAtendimentoComercial(
     supabase,
     atendimentoId,
     input.resumo_atendimento ?? null,
-    input.encaminhar_mesa ?? null
+    input.encaminhar_mesa ?? null,
+    input.beneficios_avaliados ?? null
   );
 
   if (error || !data) {

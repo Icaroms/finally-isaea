@@ -3,6 +3,7 @@ import {
   calculateAgeFromIsoDate,
   formatCpfInput,
   formatDurationMs,
+  formatPhoneInput,
   isCadUnicoDesatualizado,
   isValidCid10,
   normalizeUpperName,
@@ -17,9 +18,11 @@ describe("Helpers de dominio previdenciario", () => {
     );
   });
 
-  it("aplica mascara de CPF limitando a 11 digitos", () => {
+  it("aplica mascara de CPF limitando a 11 digitos e formata telefones", () => {
     expect(formatCpfInput("52998224725999")).toBe("529.982.247-25");
     expect(formatCpfInput("12345")).toBe("123.45");
+    expect(formatPhoneInput("11988887777")).toBe("(11) 98888-7777");
+    expect(formatPhoneInput("1133334444")).toBe("(11) 3333-4444");
   });
 
   it("valida e normaliza codigos CID-10", () => {

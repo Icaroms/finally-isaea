@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { BENEFICIO_VALUES, MESA_VALUES } from "@/shared/previdenciario";
+import {
+  BENEFICIO_CONCRETO_VALUES,
+  BENEFICIO_VALUES,
+  MESA_VALUES,
+} from "@/shared/previdenciario";
 
 function emptyToNull(value: unknown): unknown {
   if (typeof value === "string" && value.trim() === "") {
@@ -48,6 +52,11 @@ export const finalizarAtendimentoSchema = z.object({
     emptyToNull,
     z.enum(MESA_VALUES).nullable().optional()
   ),
+  beneficios_avaliados: z
+    .array(z.enum(BENEFICIO_CONCRETO_VALUES))
+    .max(12, "Limite maximo de 12 beneficios.")
+    .transform((arr) => Array.from(new Set(arr)))
+    .optional(),
 });
 
 export const cancelarAtendimentoSchema = z.object({

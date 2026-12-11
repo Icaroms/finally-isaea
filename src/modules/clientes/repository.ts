@@ -1,7 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
+  BeneficioConcreto,
   BeneficioPrevidenciario,
   CadUnicoStatus,
+  TelefoneAdicional,
   TelefoneTipo,
 } from "@/shared/previdenciario";
 
@@ -15,6 +17,7 @@ export interface ClientePublicDTO {
   telefone_acompanhante?: string | null;
   nome_acompanhante?: string | null;
   vinculo_acompanhante?: string | null;
+  telefones_adicionais?: TelefoneAdicional[];
   email: string | null;
   observacoes_gerais: string | null;
   cadunico_status?: CadUnicoStatus;
@@ -24,6 +27,7 @@ export interface ClientePublicDTO {
   cid_principal?: string | null;
   cids_secundarios?: string[];
   beneficio_interesse?: BeneficioPrevidenciario | null;
+  beneficios_avaliados?: BeneficioConcreto[];
   criado_em: string;
   atualizado_em: string;
 }
@@ -33,6 +37,7 @@ export interface CarteiraClienteDTO extends ClientePublicDTO {
   telefone_acompanhante: string | null;
   nome_acompanhante: string | null;
   vinculo_acompanhante: string | null;
+  telefones_adicionais: TelefoneAdicional[];
   cadunico_status: CadUnicoStatus;
   cadunico_ultima_atualizacao: string | null;
   indicador_id: string | null;
@@ -41,13 +46,14 @@ export interface CarteiraClienteDTO extends ClientePublicDTO {
   cid_principal: string | null;
   cids_secundarios: string[];
   beneficio_interesse: BeneficioPrevidenciario | null;
+  beneficios_avaliados: BeneficioConcreto[];
   beneficios: BeneficioPrevidenciario[];
   total_casos: number;
   total_mensagens: number;
 }
 
 const CLIENTE_PUBLIC_COLUMNS =
-  "id, nome_completo, cpf_mascarado, data_nascimento, telefone, telefone_tipo, telefone_acompanhante, nome_acompanhante, vinculo_acompanhante, email, observacoes_gerais, cadunico_status, cadunico_ultima_atualizacao, indicador_id, indicador_avulso, cid_principal, cids_secundarios, beneficio_interesse, criado_em, atualizado_em";
+  "id, nome_completo, cpf_mascarado, data_nascimento, telefone, telefone_tipo, telefone_acompanhante, nome_acompanhante, vinculo_acompanhante, telefones_adicionais, email, observacoes_gerais, cadunico_status, cadunico_ultima_atualizacao, indicador_id, indicador_avulso, cid_principal, cids_secundarios, beneficio_interesse, beneficios_avaliados, criado_em, atualizado_em";
 
 export async function listClientesAtivosRecords(
   supabase: SupabaseClient,
@@ -86,6 +92,12 @@ export async function listCarteiraClientesRpc(
     total_casos: Number(item.total_casos ?? 0),
     total_mensagens: Number(item.total_mensagens ?? 0),
     beneficios: Array.isArray(item.beneficios) ? item.beneficios : [],
+    beneficios_avaliados: Array.isArray(item.beneficios_avaliados)
+      ? item.beneficios_avaliados
+      : [],
+    telefones_adicionais: Array.isArray(item.telefones_adicionais)
+      ? item.telefones_adicionais
+      : [],
     cids_secundarios: Array.isArray(item.cids_secundarios)
       ? item.cids_secundarios
       : [],
@@ -124,6 +136,7 @@ export async function insertClienteRecord(
     telefone_acompanhante?: string | null;
     nome_acompanhante?: string | null;
     vinculo_acompanhante?: string | null;
+    telefones_adicionais?: TelefoneAdicional[];
     email: string | null;
     observacoes_gerais: string | null;
     cadunico_status?: CadUnicoStatus;
@@ -133,6 +146,7 @@ export async function insertClienteRecord(
     cid_principal?: string | null;
     cids_secundarios?: string[];
     beneficio_interesse?: BeneficioPrevidenciario | null;
+    beneficios_avaliados?: BeneficioConcreto[];
     criado_por: string;
   }
 ): Promise<{ data: ClientePublicDTO | null; error: string | null; code?: string }> {
