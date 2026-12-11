@@ -234,7 +234,7 @@ export default function LoginPage() {
 
                 <div className="grid grid-cols-3 gap-2">
                   <Link
-                    href="/casos"
+                    href="/clientes"
                     className="rounded-lg bg-[var(--brand-primary)] px-3 py-2 text-center text-xs font-medium text-white transition hover:bg-[var(--brand-primary-hover)]"
                   >
                     Clientes

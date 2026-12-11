@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TipoEventoChat } from "@/modules/chat/schemas";
+import type { TagAtendimento } from "@/shared/previdenciario";
 
 export interface ChatItemDTO {
   id: string;
@@ -7,6 +8,7 @@ export interface ChatItemDTO {
   caso_id: string | null;
   mensagem: string;
   tipo_evento: TipoEventoChat;
+  tag_atendimento: TagAtendimento;
   fixada: boolean;
   criado_em: string;
   atualizado_em: string;
@@ -21,16 +23,20 @@ export interface ChatRow {
   caso_id: string | null;
   mensagem: string;
   tipo_evento: TipoEventoChat;
+  tag_atendimento: TagAtendimento;
   fixada: boolean;
   criado_em: string;
   atualizado_em: string;
   criado_por: string;
 }
 
+const CHAT_ROW_COLUMNS =
+  "id, cliente_id, caso_id, mensagem, tipo_evento, tag_atendimento, fixada, criado_em, atualizado_em, criado_por";
+
 export async function listChatByCasoRpc(
   supabase: SupabaseClient,
   clienteId: string,
-  casoId: string,
+  casoId: string | null,
   limit = 100,
   offset = 0
 ): Promise<{ data: ChatItemDTO[]; error: string | null }> {
@@ -53,9 +59,7 @@ export async function findChatById(
 ): Promise<{ data: ChatRow | null; error: string | null }> {
   const { data, error } = await supabase
     .from("atualizacoes_chat")
-    .select(
-      "id, cliente_id, caso_id, mensagem, tipo_evento, fixada, criado_em, atualizado_em, criado_por"
-    )
+    .select(CHAT_ROW_COLUMNS)
     .eq("id", chatId)
     .is("excluido_em", null)
     .maybeSingle();
@@ -73,6 +77,7 @@ export async function insertChatRecord(
     caso_id: string | null;
     mensagem: string;
     tipo_evento: TipoEventoChat;
+    tag_atendimento: TagAtendimento;
     fixada: boolean;
     criado_por: string;
   }
@@ -80,9 +85,7 @@ export async function insertChatRecord(
   const { data, error } = await supabase
     .from("atualizacoes_chat")
     .insert(payload)
-    .select(
-      "id, cliente_id, caso_id, mensagem, tipo_evento, fixada, criado_em, atualizado_em, criado_por"
-    )
+    .select(CHAT_ROW_COLUMNS)
     .single();
 
   return {
@@ -101,9 +104,7 @@ export async function updateChatFixadaRecord(
     .update({ fixada })
     .eq("id", chatId)
     .is("excluido_em", null)
-    .select(
-      "id, cliente_id, caso_id, mensagem, tipo_evento, fixada, criado_em, atualizado_em, criado_por"
-    )
+    .select(CHAT_ROW_COLUMNS)
     .single();
 
   return {

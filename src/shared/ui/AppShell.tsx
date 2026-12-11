@@ -23,21 +23,29 @@ interface MeSummary {
   papel: string;
 }
 
-const NAV_ITEMS = [
+const MAIN_NAV_ITEMS = [
+  {
+    href: "/clientes",
+    label: "Clientes",
+    icon: IconUsers,
+  },
   {
     href: "/casos",
-    label: "Clientes & Casos",
+    label: "Casos & Prazos",
     icon: IconBriefcase,
+  },
+] as const;
+
+const SETTINGS_NAV_ITEMS = [
+  {
+    href: "/equipe",
+    label: "Equipe e Acessos",
+    icon: IconUsers,
   },
   {
     href: "/mfa",
     label: "Seguranca (MFA)",
     icon: IconShield,
-  },
-  {
-    href: "/equipe",
-    label: "Equipe e Acessos",
-    icon: IconUsers,
   },
 ] as const;
 
@@ -108,7 +116,7 @@ function SidebarBody({
         ) : null}
 
         <nav aria-label="Navegacao principal" className="space-y-1 p-2.5">
-          {NAV_ITEMS.map((item) => {
+          {MAIN_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active =
               pathname === item.href || pathname.startsWith(`${item.href}/`);
@@ -137,7 +145,41 @@ function SidebarBody({
       </div>
 
       <div className="border-t border-[var(--border-subtle)] p-2.5">
-        {me ? (
+        <div className="mb-2.5 space-y-1">
+          {!collapsed || mobile ? (
+            <p className="px-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Configuracoes
+            </p>
+          ) : null}
+          {SETTINGS_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active =
+              pathname === item.href || pathname.startsWith(`${item.href}/`);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={onNavigate}
+                title={collapsed && !mobile ? item.label : undefined}
+                className={`flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  collapsed && !mobile ? "justify-center px-2" : ""
+                } ${
+                  active
+                    ? "bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                    : "text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                {!collapsed || mobile ? (
+                  <span className="truncate">{item.label}</span>
+                ) : null}
+              </Link>
+            );
+          })}
+        </div>
+
+        <div className="border-t border-[var(--border-subtle)] pt-2.5">
+          {me ? (
           <div
             className={`mb-2 rounded-lg bg-[var(--surface-muted)] p-2.5 ${
               collapsed && !mobile ? "text-center" : ""
@@ -180,6 +222,7 @@ function SidebarBody({
             <span>{loggingOut ? "Saindo..." : "Encerrar sessao"}</span>
           ) : null}
         </button>
+        </div>
       </div>
     </div>
   );
@@ -334,7 +377,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
           {logoutError ? (
             <Alert tone="error" role="alert" className="mb-4 text-xs">
               {logoutError}

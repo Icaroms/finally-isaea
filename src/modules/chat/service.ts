@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { findCasoById } from "@/modules/casos/repository";
+import { findClienteAtivoById } from "@/modules/clientes/repository";
 import type { SoftDeleteMotivoInput } from "@/modules/clientes/schemas";
 import {
   findChatById,
@@ -59,10 +60,53 @@ export async function listChatByCaso(
   return data;
 }
 
+export async function listChatByCliente(
+  supabase: SupabaseClient,
+  clienteId: string,
+  query: ListChatQuery,
+  meta: RequestMeta
+): Promise<ChatItemDTO[]> {
+  await requireActiveColaborador(supabase, meta);
+
+  const { data: cliente, error: clienteError } = await findClienteAtivoById(
+    supabase,
+    clienteId
+  );
+  if (clienteError || !cliente) {
+    throw new AppServiceError(
+      404,
+      "CLIENTE_NOT_FOUND",
+      "Cliente nao encontrado.",
+      meta.requestId
+    );
+  }
+
+  const { data, error } = await listChatByCasoRpc(
+    supabase,
+    cliente.id,
+    null,
+    query.limit,
+    query.offset
+  );
+
+  if (error) {
+    throw new AppServiceError(
+      500,
+      "CHAT_LIST_FAILED",
+      "Falha ao listar historico de mensagens do cliente.",
+      meta.requestId
+    );
+  }
+
+  return data;
+}
+
 export async function createChatEntry(
   supabase: SupabaseClient,
   casoId: string,
-  input: CreateChatInput,
+  input: Omit<CreateChatInput, "tag_atendimento"> & {
+    tag_atendimento?: CreateChatInput["tag_atendimento"];
+  },
   meta: RequestMeta
 ): Promise<ChatItemDTO> {
   const actor = await requireActiveColaborador(supabase, meta);
@@ -88,6 +132,7 @@ export async function createChatEntry(
     caso_id: caso.id,
     mensagem: input.mensagem,
     tipo_evento: input.tipo_evento,
+    tag_atendimento: input.tag_atendimento ?? "geral",
     fixada,
     criado_por: actor.id,
   });
@@ -122,6 +167,88 @@ export async function createChatEntry(
     sucesso: true,
     detalhes: {
       tipo_evento: created.tipo_evento,
+      tag_atendimento: created.tag_atendimento,
+      fixada: created.fixada,
+      tamanho_mensagem: created.mensagem.length,
+    },
+    enderecoIp: meta.enderecoIp,
+    userAgent: meta.userAgent,
+    requestId: meta.requestId,
+  });
+
+  return {
+    ...created,
+    autor_nome: actor.nome_completo,
+    autor_papel: actor.papel,
+  };
+}
+
+export async function createChatEntryForCliente(
+  supabase: SupabaseClient,
+  clienteId: string,
+  input: CreateChatInput,
+  meta: RequestMeta
+): Promise<ChatItemDTO> {
+  const actor = await requireActiveColaborador(supabase, meta);
+
+  const { data: cliente, error: clienteError } = await findClienteAtivoById(
+    supabase,
+    clienteId
+  );
+  if (clienteError || !cliente) {
+    throw new AppServiceError(
+      404,
+      "CLIENTE_NOT_FOUND",
+      "Cliente nao encontrado.",
+      meta.requestId
+    );
+  }
+
+  const canPin =
+    actor.papel === "admin" ||
+    actor.papel === "advogado" ||
+    actor.papel === "analista";
+  const fixada = canPin ? input.fixada : false;
+
+  const { data: created, error } = await insertChatRecord(supabase, {
+    cliente_id: cliente.id,
+    caso_id: null,
+    mensagem: input.mensagem,
+    tipo_evento: input.tipo_evento,
+    tag_atendimento: input.tag_atendimento,
+    fixada,
+    criado_por: actor.id,
+  });
+
+  if (error || !created) {
+    await tryRecordDomainAudit(supabase, {
+      acao: "criar_atualizacao_chat",
+      entidade: "atualizacoes_chat",
+      clienteId: cliente.id,
+      sucesso: false,
+      detalhes: { motivo: "falha_insercao" },
+      enderecoIp: meta.enderecoIp,
+      userAgent: meta.userAgent,
+      requestId: meta.requestId,
+    });
+
+    throw new AppServiceError(
+      400,
+      "CHAT_CREATE_FAILED",
+      "Nao foi possivel registrar mensagem no historico do cliente.",
+      meta.requestId
+    );
+  }
+
+  await recordDomainAudit(supabase, {
+    acao: "criar_atualizacao_chat",
+    entidade: "atualizacoes_chat",
+    entidadeId: created.id,
+    clienteId: created.cliente_id,
+    sucesso: true,
+    detalhes: {
+      tipo_evento: created.tipo_evento,
+      tag_atendimento: created.tag_atendimento,
       fixada: created.fixada,
       tamanho_mensagem: created.mensagem.length,
     },

@@ -20,6 +20,7 @@ export async function createSupabaseServerClient() {
               sameSite: "lax",
               secure: process.env.NODE_ENV === "production",
               path: "/",
+              maxAge: value ? (options?.maxAge ?? 60 * 60 * 24 * 7) : 0,
             });
           });
         } catch {

@@ -118,6 +118,9 @@ export default function EquipePage() {
   const [offboardMotivo, setOffboardMotivo] = useState("");
   const [offboardError, setOffboardError] = useState<string | null>(null);
   const [offboarding, setOffboarding] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<"ativo" | "inativo">(
+    "ativo"
+  );
 
   useEffect(() => {
     if (!offboardTarget) return;
@@ -381,6 +384,40 @@ export default function EquipePage() {
           </Card>
 
           <Card className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
+              <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("ativo")}
+                  className={`rounded-md px-3 py-1 font-medium transition ${
+                    statusFilter === "ativo"
+                      ? "bg-[var(--surface-card)] text-[var(--text-primary)] shadow-xs"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  Ativos (
+                  {colaboradores.filter((c) => c.status === "ativo").length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("inativo")}
+                  className={`rounded-md px-3 py-1 font-medium transition ${
+                    statusFilter === "inativo"
+                      ? "bg-[var(--surface-card)] text-[var(--text-primary)] shadow-xs"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  Desligados / Arquivados (
+                  {colaboradores.filter((c) => c.status === "inativo").length})
+                </button>
+              </div>
+              {statusFilter === "inativo" ? (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Historico preservado para auditoria LGPD e integridade de
+                  casos (exclusao fisica bloqueada).
+                </p>
+              ) : null}
+            </div>
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-[var(--border-subtle)] text-left text-sm">
                 <thead className="bg-[var(--surface-muted)] text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
@@ -393,7 +430,9 @@ export default function EquipePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
-                  {colaboradores.map((item) => (
+                  {colaboradores
+                    .filter((item) => item.status === statusFilter)
+                    .map((item) => (
                     <tr
                       key={item.id}
                       className="transition hover:bg-[var(--surface-muted)]/60"

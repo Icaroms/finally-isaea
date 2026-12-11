@@ -59,20 +59,29 @@ const BUTTON_STYLES: Record<ButtonVariant, string> = {
     "bg-red-700 text-white hover:bg-red-800 dark:bg-red-600 dark:hover:bg-red-700",
 };
 
+type ButtonSize = "sm" | "md";
+
+const BUTTON_SIZES: Record<ButtonSize, string> = {
+  sm: "px-3 py-1.5 text-xs",
+  md: "px-4 py-2 text-sm",
+};
+
 export function Button({
   variant = "primary",
+  size = "md",
   type = "button",
   className = "",
   children,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
+  size?: ButtonSize;
 }) {
   return (
     <button
       type={type}
       {...props}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${BUTTON_STYLES[variant]} ${className}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-lg font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${BUTTON_SIZES[size]} ${BUTTON_STYLES[variant]} ${className}`}
     >
       {children}
     </button>

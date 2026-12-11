@@ -43,15 +43,17 @@ npm run build
 npm run dev
 ```
 
-3. Endpoints e telas disponíveis até a Fatia 3 (Fase 1 completa):
+3. Endpoints e telas disponíveis (Fase 1 + Fase 2 — Fluxo Operacional de Clientes):
    - `GET /api/health` → retorna `200 { "status": "ok" }`
    - `GET /api/me` → retorna `401` sem sessão ou `200` com dados do colaborador ativo via cookie `HttpOnly` e RLS
    - `GET /login` → tela de acesso fechado (sem cadastro público)
-   - `GET /mfa` → ativação de TOTP e elevação de sessão para `aal2`
-   - `GET /equipe` → gestão de colaboradores (convite, alteração de papel e offboarding imediato; exige `admin` com `aal2`)
+   - `GET /clientes` → fluxo operacional principal em 3 abas: **Recepção** (busca rápida / check-in 1-clique, cadastro com nome em CAIXA ALTA, CPF, sugestões visuais por idade, CadÚnico, Indicadores fixos/avulsos, CID-10 e fila com cronômetro), **Comercial** (3 mesas: Consultor, Administradora Principal e Consultor Jurídico com puxar atômico, cronômetros sincronizados e encaminhamento) e **Base de Clientes** (filtro por benefício, mensagens com tags `Pagamento`/`Acerto Financeiro`/`Atendimento` e ficha completa editável)
    - `GET /casos` → tabela operacional de clientes (1:N casos previdenciários), filtros rápidos, busca por Nome/CPF/NB e dossiê lateral com **Prazos/Exigências INSS**, **Timeline Interna** e **Documentos Privados em Split-View (`pdf.js` + imagens)**
+   - `GET /mfa` → ativação de TOTP e elevação de sessão para `aal2` (acessível em Configurações no rodapé da barra lateral)
+   - `GET /equipe` → gestão de colaboradores com filtro **Ativos** vs **Desligados / Arquivados** (convite, alteração de papel e offboarding imediato; exige `admin` com `aal2`)
    - APIs de domínio:
-     - Clientes, Casos e Prazos: `/api/clientes`, `/api/clientes/[id]/excluir`, `/api/casos`, `/api/casos/[id]`, `/api/casos/[id]/excluir`, `/api/casos/[id]/prazos`, `/api/prazos/[id]`, `/api/prazos/[id]/excluir`, `/api/colaboradores/resumo`
+     - Clientes, Recepção e Indicadores: `/api/clientes`, `/api/clientes/carteira`, `/api/clientes/[id]`, `/api/clientes/[id]/chat`, `/api/clientes/[id]/excluir`, `/api/indicadores`, `/api/atendimentos`, `/api/atendimentos/[id]/puxar`, `/api/atendimentos/[id]/finalizar`, `/api/atendimentos/[id]/cancelar`
+     - Casos e Prazos: `/api/casos`, `/api/casos/[id]`, `/api/casos/[id]/excluir`, `/api/casos/[id]/prazos`, `/api/prazos/[id]`, `/api/prazos/[id]/excluir`, `/api/colaboradores/resumo`
      - Timeline Interna e Documentos (`StorageService`): `/api/casos/[id]/chat`, `/api/chat/[id]`, `/api/chat/[id]/excluir`, `/api/casos/[id]/documentos`, `/api/documentos/upload-init`, `/api/documentos/[id]/confirm`, `/api/documentos/[id]/acesso`, `/api/documentos/[id]/excluir`
 
 4. Testes automatizados (Vitest):
