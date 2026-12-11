@@ -3,6 +3,15 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
+import { AppShell } from "@/shared/ui/AppShell";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Input,
+  Select,
+} from "@/shared/ui/primitives";
 
 type Papel = "admin" | "advogado" | "analista" | "atendimento" | "estagiario";
 
@@ -107,7 +116,19 @@ export default function EquipePage() {
   const [offboardTarget, setOffboardTarget] =
     useState<ColaboradorItem | null>(null);
   const [offboardMotivo, setOffboardMotivo] = useState("");
+  const [offboardError, setOffboardError] = useState<string | null>(null);
   const [offboarding, setOffboarding] = useState(false);
+
+  useEffect(() => {
+    if (!offboardTarget) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOffboardTarget(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [offboardTarget]);
 
   const loadEquipe = useCallback(async () => {
     setLoading(true);
@@ -225,6 +246,7 @@ export default function EquipePage() {
     if (!offboardTarget) return;
 
     setOffboarding(true);
+    setOffboardError(null);
     setFeedback(null);
     try {
       const res = await fetchJsonSafe<
@@ -236,10 +258,7 @@ export default function EquipePage() {
       });
 
       if (!res.ok) {
-        setFeedback({
-          tone: "error",
-          text: formatApiError("Falha no desligamento.", res.data),
-        });
+        setOffboardError(formatApiError("Falha no desligamento.", res.data));
         return;
       }
 
@@ -257,59 +276,38 @@ export default function EquipePage() {
 
       setOffboardTarget(null);
       setOffboardMotivo("");
+      setOffboardError(null);
       await loadEquipe();
     } catch {
-      setFeedback({
-        tone: "error",
-        text: "Erro de comunicacao ao desligar colaborador.",
-      });
+      setOffboardError("Erro de comunicacao ao desligar colaborador.");
     } finally {
       setOffboarding(false);
     }
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-5xl px-6 py-10">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-900">
-            Gestao da Equipe
-          </h1>
-          <p className="text-sm text-slate-600">
-            Convite corporativo, definicao de papeis e desligamento imediato
-            (offboarding).
-          </p>
-        </div>
-        <div className="flex items-center gap-3 text-xs font-medium">
-          <Link
-            href="/casos"
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-700 hover:bg-slate-50"
-          >
-            Casos
-          </Link>
-          <Link
-            href="/mfa"
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-700 hover:bg-slate-50"
-          >
-            MFA (aal2)
-          </Link>
-          <Link
-            href="/login"
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-700 hover:bg-slate-50"
-          >
-            Sessao / Login
-          </Link>
-        </div>
-      </header>
-
+    <AppShell
+      title="Equipe e Acessos"
+      subtitle="Convite corporativo, definicao de papeis RBAC e desligamento imediato"
+      actions={
+        <Link
+          href="/mfa"
+          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+        >
+          Status MFA (aal2)
+        </Link>
+      }
+    >
       {loading ? (
-        <p className="mt-8 text-sm text-slate-500">Carregando equipe...</p>
+        <p className="text-sm text-[var(--text-muted)]">Carregando equipe...</p>
       ) : errorState ? (
-        <section className="mt-8 rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-950">
-          <h2 className="font-semibold">Acesso bloqueado ({errorState.status})</h2>
+        <Alert tone="warning" className="p-6">
+          <h2 className="font-semibold">
+            Acesso bloqueado ({errorState.status})
+          </h2>
           <p className="mt-1">{errorState.message}</p>
           {errorState.requestId ? (
-            <p className="mt-1 font-mono text-xs text-amber-800">
+            <p className="mt-1 font-mono text-xs opacity-85">
               Protocolo: {errorState.requestId}
             </p>
           ) : null}
@@ -317,7 +315,7 @@ export default function EquipePage() {
             {errorState.status === 401 ? (
               <Link
                 href="/login"
-                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white"
+                className="rounded-lg bg-[var(--brand-primary)] px-4 py-2 text-xs font-medium text-white hover:bg-[var(--brand-primary-hover)]"
               >
                 Fazer Login
               </Link>
@@ -325,197 +323,206 @@ export default function EquipePage() {
             {errorState.code === "MFA_REQUIRED" ? (
               <Link
                 href="/mfa"
-                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white"
+                className="rounded-lg bg-[var(--brand-primary)] px-4 py-2 text-xs font-medium text-white hover:bg-[var(--brand-primary-hover)]"
               >
                 Verificar MFA (aal2)
               </Link>
             ) : null}
           </div>
-        </section>
+        </Alert>
       ) : (
-        <div className="mt-8 space-y-8">
+        <div className="space-y-6">
           {feedback ? (
-            <p
-              className={`rounded-lg border px-4 py-3 text-sm shadow-sm ${
-                feedback.tone === "error"
-                  ? "border-red-200 bg-red-50 text-red-800"
-                  : feedback.tone === "warning"
-                    ? "border-amber-200 bg-amber-50 text-amber-900"
-                    : "border-slate-200 bg-white text-slate-800"
-              }`}
+            <Alert
+              tone={feedback.tone}
+              role={feedback.tone === "error" ? "alert" : "status"}
             >
               {feedback.text}
-            </p>
+            </Alert>
           ) : null}
 
-          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-base font-semibold text-slate-900">
+          <Card className="p-6">
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">
               Convidar novo colaborador
             </h2>
             <form
               onSubmit={handleInvite}
-              className="mt-4 grid gap-4 sm:grid-cols-4"
+              className="mt-4 grid gap-3 sm:grid-cols-4"
             >
-              <input
+              <Input
                 type="text"
                 required
                 minLength={3}
                 value={inviteNome}
                 onChange={(e) => setInviteNome(e.target.value)}
                 placeholder="Nome completo"
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
-              <input
+              <Input
                 type="email"
                 required
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
                 placeholder="email@escritorio.com.br"
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
-              <select
+              <Select
                 value={invitePapel}
                 onChange={(e) => setInvitePapel(e.target.value as Papel)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
                 {PAPEIS.map((papel) => (
                   <option key={papel} value={papel}>
                     {papel}
                   </option>
                 ))}
-              </select>
-              <button
-                type="submit"
-                disabled={inviting}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
-              >
+              </Select>
+              <Button type="submit" disabled={inviting}>
                 {inviting ? "Enviando..." : "Enviar convite"}
-              </button>
+              </Button>
             </form>
-          </section>
+          </Card>
 
-          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">Colaborador</th>
-                  <th className="px-4 py-3">E-mail</th>
-                  <th className="px-4 py-3">Papel</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Acoes</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {colaboradores.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-medium text-slate-900">
-                      {item.nome_completo}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">{item.email}</td>
-                    <td className="px-4 py-3">
-                      <select
-                        aria-label={`Papel de ${item.nome_completo}`}
-                        value={item.papel}
-                        disabled={
-                          item.status !== "ativo" || updatingId === item.id
-                        }
-                        onChange={(e) =>
-                          void handlePapelChange(
-                            item.id,
-                            e.target.value as Papel
-                          )
-                        }
-                        className="rounded border border-slate-300 px-2 py-1 text-xs disabled:bg-slate-100"
-                      >
-                        {PAPEIS.map((papel) => (
-                          <option key={papel} value={papel}>
-                            {papel}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${
-                          item.status === "ativo"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-slate-200 text-slate-700"
-                        }`}
-                      >
-                        {item.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      {item.status === "ativo" ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOffboardTarget(item);
-                            setOffboardMotivo("");
-                          }}
-                          className="rounded border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                        >
-                          Desligar
-                        </button>
-                      ) : (
-                        <span className="text-xs text-slate-400">
-                          Desligado em{" "}
-                          {item.desativado_em
-                            ? new Date(item.desativado_em).toLocaleDateString(
-                                "pt-BR"
-                              )
-                            : "-"}
-                        </span>
-                      )}
-                    </td>
+          <Card className="overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-[var(--border-subtle)] text-left text-sm">
+                <thead className="bg-[var(--surface-muted)] text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  <tr>
+                    <th className="px-4 py-3">Colaborador</th>
+                    <th className="px-4 py-3">E-mail</th>
+                    <th className="px-4 py-3">Papel</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Acoes</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {colaboradores.map((item) => (
+                    <tr
+                      key={item.id}
+                      className="transition hover:bg-[var(--surface-muted)]/60"
+                    >
+                      <td className="px-4 py-3 font-medium text-[var(--text-primary)]">
+                        {item.nome_completo}
+                      </td>
+                      <td className="px-4 py-3 text-[var(--text-secondary)]">
+                        {item.email}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Select
+                          aria-label={`Papel de ${item.nome_completo}`}
+                          value={item.papel}
+                          disabled={
+                            item.status !== "ativo" || updatingId === item.id
+                          }
+                          onChange={(e) =>
+                            void handlePapelChange(
+                              item.id,
+                              e.target.value as Papel
+                            )
+                          }
+                          className="py-1 text-xs"
+                        >
+                          {PAPEIS.map((papel) => (
+                            <option key={papel} value={papel}>
+                              {papel}
+                            </option>
+                          ))}
+                        </Select>
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge
+                          tone={item.status === "ativo" ? "success" : "neutral"}
+                        >
+                          {item.status}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {item.status === "ativo" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOffboardTarget(item);
+                              setOffboardMotivo("");
+                              setOffboardError(null);
+                            }}
+                            className="rounded-lg border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 transition hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/50"
+                          >
+                            Desligar
+                          </button>
+                        ) : (
+                          <span className="text-xs text-[var(--text-muted)]">
+                            Desligado em{" "}
+                            {item.desativado_em
+                              ? new Date(item.desativado_em).toLocaleDateString(
+                                  "pt-BR"
+                                )
+                              : "-"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
 
           {offboardTarget ? (
-            <section className="rounded-xl border border-red-200 bg-red-50 p-6">
-              <h3 className="text-base font-semibold text-red-900">
-                Confirmar desligamento imediato: {offboardTarget.nome_completo}
-              </h3>
-              <p className="mt-1 text-xs text-red-800">
-                O colaborador perdera imediatamente o acesso via RLS e suas
-                sessoes ativas serao revogadas.
-              </p>
-              <form onSubmit={handleConfirmOffboard} className="mt-4 space-y-3">
-                <input
-                  type="text"
-                  required
-                  minLength={3}
-                  value={offboardMotivo}
-                  onChange={(e) => setOffboardMotivo(e.target.value)}
-                  placeholder="Motivo obrigatorio do desligamento (ex.: encerramento de contrato)"
-                  className="block w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-sm"
-                />
-                <div className="flex gap-3">
-                  <button
-                    type="submit"
-                    disabled={offboarding}
-                    className="rounded-lg bg-red-700 px-4 py-2 text-xs font-medium text-white hover:bg-red-800 disabled:opacity-60"
-                  >
-                    {offboarding
-                      ? "Desligando..."
-                      : "Confirmar desligamento imediato"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOffboardTarget(null)}
-                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </form>
-            </section>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="offboard-dialog-title"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            >
+              <Card className="w-full max-w-lg border-red-300 p-6 shadow-2xl dark:border-red-800/80">
+                <h3
+                  id="offboard-dialog-title"
+                  className="text-base font-semibold text-red-800 dark:text-red-300"
+                >
+                  Confirmar desligamento imediato: {offboardTarget.nome_completo}
+                </h3>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  O colaborador perdera imediatamente o acesso via RLS e suas
+                  sessoes ativas serao revogadas.
+                </p>
+                <form
+                  onSubmit={handleConfirmOffboard}
+                  className="mt-4 space-y-3"
+                >
+                  <Input
+                    type="text"
+                    required
+                    minLength={3}
+                    value={offboardMotivo}
+                    onChange={(e) => setOffboardMotivo(e.target.value)}
+                    placeholder="Motivo obrigatorio do desligamento (ex.: encerramento de contrato)"
+                  />
+                  {offboardError ? (
+                    <Alert tone="error" role="alert" className="text-xs">
+                      {offboardError}
+                    </Alert>
+                  ) : null}
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setOffboardTarget(null)}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="danger"
+                      disabled={offboarding}
+                    >
+                      {offboarding
+                        ? "Desligando..."
+                        : "Confirmar desligamento imediato"}
+                    </Button>
+                  </div>
+                </form>
+              </Card>
+            </div>
           ) : null}
         </div>
       )}
-    </main>
+    </AppShell>
   );
 }

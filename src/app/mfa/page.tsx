@@ -3,6 +3,16 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
+import { AppShell } from "@/shared/ui/AppShell";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  FieldLabel,
+  Input,
+  Select,
+} from "@/shared/ui/primitives";
 
 interface MfaFactor {
   id: string;
@@ -178,188 +188,169 @@ export default function MfaPage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center px-6 py-12">
-      <section className="rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
-        <div className="flex items-center justify-between gap-4">
-          <h1 className="text-xl font-semibold text-slate-900">
-            Autenticacao em Dois Fatores (MFA)
-          </h1>
-          <div className="flex items-center gap-3">
-            <Link
-              href="/casos"
-              className="text-xs font-medium text-slate-700 underline hover:text-slate-900"
-            >
-              Casos
-            </Link>
-            <Link
-              href="/equipe"
-              className="text-xs font-medium text-slate-700 underline hover:text-slate-900"
-            >
-              Equipe
-            </Link>
+    <AppShell
+      title="Seguranca e MFA"
+      subtitle="Autenticacao em dois fatores (TOTP) e elevacao de sessao aal2"
+    >
+      <div className="mx-auto max-w-2xl space-y-6">
+        <Card className="p-6 sm:p-8">
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-semibold text-[var(--text-primary)]">
+              Autenticacao em Dois Fatores (MFA)
+            </h2>
+            <p className="text-sm text-[var(--text-muted)]">
+              Operacoes administrativas exigem sessao verificada em nivel{" "}
+              <code className="rounded bg-[var(--surface-muted)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-primary)]">
+                aal2
+              </code>
+              .
+            </p>
           </div>
-        </div>
 
-        <p className="mt-1 text-sm text-slate-600">
-          Operacoes administrativas exigem sessao verificada em nivel{" "}
-          <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">
-            aal2
-          </code>
-          .
-        </p>
-
-        {loading ? (
-          <p className="mt-6 text-sm text-slate-500">Carregando status MFA...</p>
-        ) : unauthenticated ? (
-          <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <p>Voce precisa fazer login antes de gerenciar ou validar MFA.</p>
-            <Link
-              href="/login"
-              className="mt-3 inline-block rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white"
-            >
-              Ir para Login
-            </Link>
-          </div>
-        ) : (
-          <div className="mt-6 space-y-6">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">Nivel atual da sessao:</span>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                    statusData?.currentLevel === "aal2"
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-amber-100 text-amber-800"
-                  }`}
-                >
-                  {statusData?.currentLevel ?? "desconhecido"}
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-500">
-                Fatores verificados: {statusData?.factors.length ?? 0}
-              </p>
-            </div>
-
-            {statusData?.factors.length === 0 && !enrollData ? (
-              <div className="space-y-3">
-                <p className="text-sm text-slate-700">
-                  Nenhum aplicativo autenticador configurado nesta conta.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleStartEnroll}
-                  disabled={submitting}
-                  className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
-                >
-                  {submitting ? "Preparando..." : "Ativar MFA (TOTP)"}
-                </button>
-              </div>
-            ) : null}
-
-            {enrollData ? (
-              <div className="space-y-3 rounded-lg border border-slate-200 p-4">
-                <p className="text-xs font-medium text-slate-800">
-                  1. Escaneie o QR Code no aplicativo autenticador (ou informe a
-                  chave manual):
-                </p>
-                <div className="flex justify-center bg-white p-3">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={enrollData.qrCode}
-                    alt="QR Code para configuracao MFA"
-                    className="h-44 w-44"
-                  />
-                </div>
-                <p className="break-all rounded bg-slate-100 p-2 font-mono text-xs text-slate-700">
-                  Chave manual: {enrollData.secret}
-                </p>
-              </div>
-            ) : null}
-
-            {selectedFactorId && statusData?.currentLevel !== "aal2" ? (
-              <form onSubmit={handleVerify} className="space-y-4">
-                {statusData && statusData.factors.length > 1 ? (
-                  <div>
-                    <label
-                      htmlFor="factor"
-                      className="block text-xs font-medium text-slate-700"
-                    >
-                      Dispositivo
-                    </label>
-                    <select
-                      id="factor"
-                      value={selectedFactorId}
-                      onChange={(e) => setSelectedFactorId(e.target.value)}
-                      className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    >
-                      {statusData.factors.map((factor) => (
-                        <option key={factor.id} value={factor.id}>
-                          {factor.friendly_name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : null}
-
-                <div>
-                  <label
-                    htmlFor="totp-code"
-                    className="block text-xs font-medium text-slate-700"
-                  >
-                    Codigo de 6 digitos do autenticador
-                  </label>
-                  <input
-                    id="totp-code"
-                    type="text"
-                    inputMode="numeric"
-                    pattern="\d{6}"
-                    maxLength={6}
-                    required
-                    value={code}
-                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-                    placeholder="000000"
-                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tracking-widest"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
-                >
-                  {submitting ? "Verificando..." : "Verificar codigo MFA"}
-                </button>
-              </form>
-            ) : null}
-
-            {statusData?.currentLevel === "aal2" ? (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-                Sua sessao ja esta autenticada com MFA (<code>aal2</code>). Voce
-                pode gerenciar a equipe em{" "}
-                <Link href="/equipe" className="font-semibold underline">
-                  /equipe
-                </Link>
-                .
-              </div>
-            ) : null}
-
-            {errorMsg ? (
-              <p
-                role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+          {loading ? (
+            <p className="mt-6 text-sm text-[var(--text-muted)]">
+              Carregando status MFA...
+            </p>
+          ) : unauthenticated ? (
+            <Alert tone="warning" className="mt-6">
+              <p>Voce precisa fazer login antes de gerenciar ou validar MFA.</p>
+              <Link
+                href="/login"
+                className="mt-3 inline-block rounded-lg bg-[var(--brand-primary)] px-4 py-2 text-xs font-medium text-white hover:bg-[var(--brand-primary-hover)]"
               >
-                {errorMsg}
-              </p>
-            ) : null}
+                Ir para Login
+              </Link>
+            </Alert>
+          ) : (
+            <div className="mt-6 space-y-6">
+              {statusData ? (
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-4 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--text-secondary)]">
+                      Nivel atual da sessao:
+                    </span>
+                    <Badge
+                      tone={
+                        statusData.currentLevel === "aal2"
+                          ? "success"
+                          : "warning"
+                      }
+                    >
+                      {statusData.currentLevel ?? "desconhecido"}
+                    </Badge>
+                  </div>
+                  <p className="mt-2 text-xs text-[var(--text-muted)]">
+                    Fatores verificados: {statusData.factors.length}
+                  </p>
+                </div>
+              ) : null}
 
-            {successMsg ? (
-              <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-                {successMsg}
-              </p>
-            ) : null}
-          </div>
-        )}
-      </section>
-    </main>
+              {statusData && statusData.factors.length === 0 && !enrollData ? (
+                <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] p-4">
+                  <p className="text-sm text-[var(--text-secondary)]">
+                    Nenhum aplicativo autenticador configurado nesta conta.
+                  </p>
+                  <Button
+                    type="button"
+                    onClick={handleStartEnroll}
+                    disabled={submitting}
+                  >
+                    {submitting ? "Preparando..." : "Ativar MFA (TOTP)"}
+                  </Button>
+                </div>
+              ) : null}
+
+              {enrollData ? (
+                <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4">
+                  <p className="text-xs font-medium text-[var(--text-primary)]">
+                    1. Escaneie o QR Code no aplicativo autenticador (ou informe a
+                    chave manual):
+                  </p>
+                  <div className="flex justify-center rounded-lg border border-slate-200 bg-white p-4">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={enrollData.qrCode}
+                      alt="QR Code para configuracao MFA"
+                      className="h-44 w-44"
+                    />
+                  </div>
+                  <p className="break-all rounded-lg bg-[var(--surface-muted)] p-2.5 font-mono text-xs text-[var(--text-secondary)]">
+                    Chave manual: {enrollData.secret}
+                  </p>
+                </div>
+              ) : null}
+
+              {selectedFactorId && statusData?.currentLevel !== "aal2" ? (
+                <form onSubmit={handleVerify} className="space-y-4">
+                  {statusData && statusData.factors.length > 1 ? (
+                    <div>
+                      <FieldLabel htmlFor="factor">Dispositivo</FieldLabel>
+                      <Select
+                        id="factor"
+                        value={selectedFactorId}
+                        onChange={(e) => setSelectedFactorId(e.target.value)}
+                        className="mt-1"
+                      >
+                        {statusData.factors.map((factor) => (
+                          <option key={factor.id} value={factor.id}>
+                            {factor.friendly_name}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  ) : null}
+
+                  <div>
+                    <FieldLabel htmlFor="totp-code">
+                      Codigo de 6 digitos do autenticador
+                    </FieldLabel>
+                    <Input
+                      id="totp-code"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="\d{6}"
+                      maxLength={6}
+                      required
+                      value={code}
+                      onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                      placeholder="000000"
+                      className="mt-1 font-mono tracking-widest"
+                    />
+                  </div>
+
+                  <Button type="submit" disabled={submitting} className="w-full py-2.5">
+                    {submitting ? "Verificando..." : "Verificar codigo MFA"}
+                  </Button>
+                </form>
+              ) : null}
+
+              {statusData?.currentLevel === "aal2" ? (
+                <Alert tone="success">
+                  Sua sessao ja esta autenticada com MFA (
+                  <code className="font-mono font-semibold">aal2</code>). Voce
+                  pode gerenciar a equipe em{" "}
+                  <Link href="/equipe" className="font-semibold underline">
+                    Equipe e Acessos
+                  </Link>
+                  .
+                </Alert>
+              ) : null}
+
+              {errorMsg ? (
+                <Alert tone="error" role="alert" className="text-xs">
+                  {errorMsg}
+                </Alert>
+              ) : null}
+
+              {successMsg ? (
+                <Alert tone="success" className="text-xs">
+                  {successMsg}
+                </Alert>
+              ) : null}
+            </div>
+          )}
+        </Card>
+      </div>
+    </AppShell>
   );
 }
