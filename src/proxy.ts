@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { getPublicSupabaseEnv } from "@/infra/env";
 
-const PROTECTED_UI_PATHS = ["/casos", "/equipe", "/mfa"];
+const PROTECTED_UI_PATHS = ["/clientes", "/casos", "/equipe", "/mfa"];
 
 function buildCsp(supabaseOrigin: string): string {
   const isProd = process.env.NODE_ENV === "production";

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TAG_ATENDIMENTO_VALUES } from "@/shared/previdenciario";
 
 export const TIPOS_EVENTO_CHAT = [
   "nota_interna",
@@ -18,6 +19,7 @@ export const createChatSchema = z.object({
     .min(1, "Digite uma mensagem para registrar na timeline.")
     .max(8000, "Mensagem excede 8000 caracteres."),
   tipo_evento: z.enum(TIPOS_EVENTO_CHAT).default("nota_interna"),
+  tag_atendimento: z.enum(TAG_ATENDIMENTO_VALUES).default("geral"),
   fixada: z.boolean().default(false),
 });
 

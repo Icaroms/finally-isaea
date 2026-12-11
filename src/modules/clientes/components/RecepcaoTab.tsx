@@ -1,0 +1,1099 @@
+"use client";
+
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { fetchJsonSafe } from "@/shared/fetch-json";
+import {
+  BENEFICIOS_PREVIDENCIARIOS,
+  formatCpfInput,
+  formatDurationMs,
+  getBeneficioShortLabel,
+  getMesaLabel,
+  isCadUnicoDesatualizado,
+  MESAS_ATENDIMENTO,
+  normalizeUpperName,
+  parseCidsList,
+  suggestBeneficiosByBirthDate,
+  type BeneficioPrevidenciario,
+  type CadUnicoStatus,
+  type MesaAtendimento,
+  type TelefoneTipo,
+} from "@/shared/previdenciario";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  FieldLabel,
+  Input,
+  Select,
+} from "@/shared/ui/primitives";
+import type { AtendimentoDiaDTO } from "@/modules/atendimentos/repository";
+import type { IndicadorDTO } from "@/modules/indicadores/repository";
+import type { ClientePublicDTO } from "@/modules/clientes/repository";
+
+interface RecepcaoTabProps {
+  atendimentos: AtendimentoDiaDTO[];
+  indicadores: IndicadorDTO[];
+  clockOffsetMs: number;
+  nowMs: number;
+  onRefreshAtendimentos: () => Promise<void>;
+  onRefreshIndicadores: () => Promise<void>;
+  onGoToComercial: () => void;
+}
+
+export function RecepcaoTab({
+  atendimentos,
+  indicadores,
+  clockOffsetMs,
+  nowMs,
+  onRefreshAtendimentos,
+  onRefreshIndicadores,
+  onGoToComercial,
+}: RecepcaoTabProps) {
+  // Busca rapida (cliente ja cadastrado)
+  const [searchTerm, setSearchTerm] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<ClientePublicDTO[]>([]);
+  const [searchTouched, setSearchTouched] = useState(false);
+  const [selectedExisting, setSelectedExisting] =
+    useState<ClientePublicDTO | null>(null);
+  const [quickMesa, setQuickMesa] = useState<MesaAtendimento>("consultor");
+  const [quickBeneficio, setQuickBeneficio] = useState<string>("");
+  const [quickObs, setQuickObs] = useState("");
+  const [checkingIn, setCheckingIn] = useState(false);
+
+  // Novo cliente + check-in
+  const [showNewForm, setShowNewForm] = useState(false);
+  const [nome, setNome] = useState("");
+  const [cpf, setCpf] = useState("");
+  const [dataNascimento, setDataNascimento] = useState("");
+  const [telefone, setTelefone] = useState("");
+  const [telefoneTipo, setTelefoneTipo] = useState<TelefoneTipo>("titular");
+  const [nomeAcompanhante, setNomeAcompanhante] = useState("");
+  const [vinculoAcompanhante, setVinculoAcompanhante] = useState("");
+  const [telefoneAcompanhante, setTelefoneAcompanhante] = useState("");
+  const [beneficio, setBeneficio] = useState<string>("");
+  const [cadUnicoStatus, setCadUnicoStatus] =
+    useState<CadUnicoStatus>("nao_informado");
+  const [cadUnicoData, setCadUnicoData] = useState("");
+  const [indicadorModo, setIndicadorModo] = useState<
+    "nenhum" | "fixo" | "avulso"
+  >("nenhum");
+  const [indicadorId, setIndicadorId] = useState("");
+  const [indicadorAvulso, setIndicadorAvulso] = useState("");
+  const [novoIndicadorNome, setNovoIndicadorNome] = useState("");
+  const [criandoIndicador, setCriandoIndicador] = useState(false);
+  const [showNovoIndicador, setShowNovoIndicador] = useState(false);
+  const [cidPrincipal, setCidPrincipal] = useState("");
+  const [cidsSecundariosRaw, setCidsSecundariosRaw] = useState("");
+  const [mesaDestino, setMesaDestino] = useState<MesaAtendimento>("consultor");
+  const [observacaoRecepcao, setObservacaoRecepcao] = useState("");
+  const [submittingNew, setSubmittingNew] = useState(false);
+
+  // Feedback e cancelamento
+  const [feedback, setFeedback] = useState<{
+    tone: "success" | "error" | "info";
+    text: string;
+  } | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<AtendimentoDiaDTO | null>(
+    null
+  );
+  const [cancelMotivo, setCancelMotivo] = useState("");
+  const [canceling, setCanceling] = useState(false);
+
+  useEffect(() => {
+    if (!cancelTarget) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setCancelTarget(null);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cancelTarget]);
+
+  const sugestaoIdade = useMemo(
+    () => suggestBeneficiosByBirthDate(dataNascimento),
+    [dataNascimento]
+  );
+
+  const cadUnicoAlert = useMemo(
+    () => isCadUnicoDesatualizado(cadUnicoStatus, cadUnicoData),
+    [cadUnicoStatus, cadUnicoData]
+  );
+
+  const aguardando = useMemo(
+    () => atendimentos.filter((a) => a.status === "aguardando"),
+    [atendimentos]
+  );
+
+  async function handleSearchExisting(e: FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    setSearchTouched(true);
+    setSelectedExisting(null);
+    if (!searchTerm.trim()) {
+      setSearchResults([]);
+      return;
+    }
+    setSearching(true);
+    try {
+      const qs = new URLSearchParams({ q: searchTerm.trim(), limit: "15" });
+      const res = await fetchJsonSafe<{
+        clientes?: ClientePublicDTO[];
+        error?: string;
+      }>(`/api/clientes/carteira?${qs.toString()}`, { cache: "no-store" });
+      if (!res.ok) {
+        setFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Falha ao buscar clientes.",
+        });
+        setSearchResults([]);
+        return;
+      }
+      setSearchResults(res.data?.clientes ?? []);
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function handleQuickCheckin(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedExisting) return;
+    setCheckingIn(true);
+    setFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{ error?: string }>("/api/atendimentos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cliente_id: selectedExisting.id,
+          mesa_destino: quickMesa,
+          beneficio_foco:
+            quickBeneficio || selectedExisting.beneficio_interesse || null,
+          observacao_recepcao: quickObs.trim() || null,
+        }),
+      });
+
+      if (!res.ok) {
+        setFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Nao foi possivel registrar na fila.",
+        });
+        return;
+      }
+
+      setFeedback({
+        tone: "success",
+        text: `${selectedExisting.nome_completo} entrou na fila de ${getMesaLabel(quickMesa)}.`,
+      });
+      setSelectedExisting(null);
+      setQuickObs("");
+      setQuickBeneficio("");
+      await onRefreshAtendimentos();
+    } finally {
+      setCheckingIn(false);
+    }
+  }
+
+  async function handleCreateIndicadorRapido() {
+    if (novoIndicadorNome.trim().length < 2) {
+      setFeedback({
+        tone: "error",
+        text: "Informe ao menos 2 caracteres para o nome do indicador.",
+      });
+      return;
+    }
+    setCriandoIndicador(true);
+    setFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{
+        indicador?: IndicadorDTO;
+        error?: string;
+      }>("/api/indicadores", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nome: novoIndicadorNome.trim() }),
+      });
+
+      if (!res.ok || !res.data?.indicador) {
+        setFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Nao foi possivel cadastrar o indicador.",
+        });
+        return;
+      }
+
+      await onRefreshIndicadores();
+      setIndicadorModo("fixo");
+      setIndicadorId(res.data.indicador.id);
+      setNovoIndicadorNome("");
+      setShowNovoIndicador(false);
+      setFeedback({
+        tone: "success",
+        text: `Indicador "${res.data.indicador.nome}" cadastrado e selecionado.`,
+      });
+    } finally {
+      setCriandoIndicador(false);
+    }
+  }
+
+  async function handleCreateClienteAndCheckin(e: FormEvent) {
+    e.preventDefault();
+    setSubmittingNew(true);
+    setFeedback(null);
+
+    try {
+      const cidsSecundarios = parseCidsList(cidsSecundariosRaw);
+      const createRes = await fetchJsonSafe<{
+        cliente?: ClientePublicDTO;
+        error?: string;
+      }>("/api/clientes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nome_completo: normalizeUpperName(nome),
+          cpf,
+          data_nascimento: dataNascimento || null,
+          telefone: telefone.trim() || null,
+          telefone_tipo: telefoneTipo,
+          nome_acompanhante: nomeAcompanhante.trim() || null,
+          vinculo_acompanhante: vinculoAcompanhante.trim() || null,
+          telefone_acompanhante: telefoneAcompanhante.trim() || null,
+          cadunico_status: cadUnicoStatus,
+          cadunico_ultima_atualizacao:
+            cadUnicoStatus === "possui" ? cadUnicoData || null : null,
+          indicador_id: indicadorModo === "fixo" ? indicadorId || null : null,
+          indicador_avulso:
+            indicadorModo === "avulso" ? indicadorAvulso.trim() || null : null,
+          cid_principal: cidPrincipal.trim() || null,
+          cids_secundarios: cidsSecundarios,
+          beneficio_interesse: (beneficio || null) as BeneficioPrevidenciario | null,
+        }),
+      });
+
+      if (!createRes.ok || !createRes.data?.cliente) {
+        setFeedback({
+          tone: "error",
+          text:
+            createRes.data?.error ?? "Nao foi possivel cadastrar o cliente.",
+        });
+        return;
+      }
+
+      const created = createRes.data.cliente;
+
+      const filaRes = await fetchJsonSafe<{ error?: string }>(
+        "/api/atendimentos",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cliente_id: created.id,
+            mesa_destino: mesaDestino,
+            beneficio_foco: (beneficio || null) as BeneficioPrevidenciario | null,
+            observacao_recepcao: observacaoRecepcao.trim() || null,
+          }),
+        }
+      );
+
+      if (!filaRes.ok) {
+        setFeedback({
+          tone: "info",
+          text: `Cliente ${created.nome_completo} cadastrado, mas houve erro ao incluir na fila: ${filaRes.data?.error ?? "tente novamente pela busca"}.`,
+        });
+        return;
+      }
+
+      setFeedback({
+        tone: "success",
+        text: `Cliente ${created.nome_completo} cadastrado e enviado para a fila de ${getMesaLabel(mesaDestino)}.`,
+      });
+      setNome("");
+      setCpf("");
+      setDataNascimento("");
+      setTelefone("");
+      setTelefoneTipo("titular");
+      setNomeAcompanhante("");
+      setVinculoAcompanhante("");
+      setTelefoneAcompanhante("");
+      setBeneficio("");
+      setCadUnicoStatus("nao_informado");
+      setCadUnicoData("");
+      setIndicadorModo("nenhum");
+      setIndicadorId("");
+      setIndicadorAvulso("");
+      setCidPrincipal("");
+      setCidsSecundariosRaw("");
+      setObservacaoRecepcao("");
+      setShowNewForm(false);
+      await onRefreshAtendimentos();
+    } finally {
+      setSubmittingNew(false);
+    }
+  }
+
+  async function handleConfirmCancel(e: FormEvent) {
+    e.preventDefault();
+    if (!cancelTarget) return;
+    setCanceling(true);
+    setFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{ error?: string }>(
+        `/api/atendimentos/${cancelTarget.id}/cancelar`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ motivo: cancelMotivo.trim() }),
+        }
+      );
+      if (!res.ok) {
+        setFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Nao foi possivel cancelar o atendimento.",
+        });
+        return;
+      }
+      setCancelTarget(null);
+      setCancelMotivo("");
+      setFeedback({
+        tone: "info",
+        text: `Atendimento de ${cancelTarget.cliente_nome} removido da fila.`,
+      });
+      await onRefreshAtendimentos();
+    } finally {
+      setCanceling(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {feedback ? (
+        <Alert
+          tone={feedback.tone}
+          role={feedback.tone === "error" ? "alert" : "status"}
+        >
+          {feedback.text}
+        </Alert>
+      ) : null}
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Coluna esquerda: Busca rapida + Cadastro */}
+        <div className="space-y-5 lg:col-span-7">
+          <Card className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  1. Buscar cliente ja cadastrado
+                </h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Busque por nome ou CPF completo (11 digitos) para check-in em
+                  1 clique.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant={showNewForm ? "secondary" : "primary"}
+                size="sm"
+                onClick={() => {
+                  setShowNewForm((prev) => !prev);
+                  setSelectedExisting(null);
+                }}
+              >
+                {showNewForm ? "Fechar cadastro" : "+ Novo Cliente"}
+              </Button>
+            </div>
+
+            <form
+              onSubmit={handleSearchExisting}
+              className="mt-4 flex flex-col gap-2 sm:flex-row"
+            >
+              <Input
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Digite o nome ou CPF completo (ex: 123.456.789-01)"
+                className="flex-1"
+              />
+              <Button type="submit" variant="secondary" disabled={searching}>
+                {searching ? "Buscando..." : "Buscar"}
+              </Button>
+            </form>
+
+            {searchTouched && !searching ? (
+              <div className="mt-3 space-y-2">
+                {searchResults.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--surface-muted)]/50 px-3 py-2.5 text-xs text-[var(--text-muted)]">
+                    <span>Nenhum cliente encontrado para esta busca.</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewForm(true)}
+                      className="font-semibold text-[var(--brand-text)] hover:underline"
+                    >
+                      Cadastrar novo cliente
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)]">
+                    {searchResults.map((item) => {
+                      const isSelected = selectedExisting?.id === item.id;
+                      return (
+                        <li
+                          key={item.id}
+                          className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs transition ${
+                            isSelected ? "bg-[var(--brand-soft)]" : ""
+                          }`}
+                        >
+                          <div>
+                            <p className="font-semibold text-[var(--text-primary)]">
+                              {item.nome_completo}
+                            </p>
+                            <p className="text-[var(--text-muted)]">
+                              CPF: {item.cpf_mascarado}
+                              {item.telefone ? ` · Tel: ${item.telefone}` : ""}
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={isSelected ? "primary" : "secondary"}
+                            onClick={() => {
+                              setSelectedExisting(item);
+                              setQuickBeneficio(item.beneficio_interesse ?? "");
+                            }}
+                          >
+                            {isSelected ? "Selecionado" : "Colocar na fila"}
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+
+            {selectedExisting ? (
+              <form
+                onSubmit={handleQuickCheckin}
+                className="mt-4 space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-muted)]/60 p-4"
+              >
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-[var(--text-primary)]">
+                    Check-in rapido: {selectedExisting.nome_completo}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedExisting(null)}
+                    className="text-xs text-[var(--text-muted)] hover:underline"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <FieldLabel htmlFor="quick-mesa">Mesa de destino</FieldLabel>
+                    <Select
+                      id="quick-mesa"
+                      value={quickMesa}
+                      onChange={(e) =>
+                        setQuickMesa(e.target.value as MesaAtendimento)
+                      }
+                      className="mt-1"
+                    >
+                      {MESAS_ATENDIMENTO.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="quick-beneficio">
+                      Beneficio foco (opcional)
+                    </FieldLabel>
+                    <Select
+                      id="quick-beneficio"
+                      value={quickBeneficio}
+                      onChange={(e) => setQuickBeneficio(e.target.value)}
+                      className="mt-1"
+                    >
+                      <option value="">Nao especificado</option>
+                      {BENEFICIOS_PREVIDENCIARIOS.map((b) => (
+                        <option key={b.value} value={b.value}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                </div>
+                <div>
+                  <FieldLabel htmlFor="quick-obs">
+                    Observacao da recepcao (opcional)
+                  </FieldLabel>
+                  <Input
+                    id="quick-obs"
+                    value={quickObs}
+                    onChange={(e) => setQuickObs(e.target.value)}
+                    placeholder="Ex: Trouxe laudos recentes, pagamento de parcela, etc."
+                    className="mt-1"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <Button type="submit" disabled={checkingIn}>
+                    {checkingIn
+                      ? "Enviando..."
+                      : "Confirmar entrada na fila"}
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+          </Card>
+
+          {showNewForm ? (
+            <Card className="p-5">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Cadastro de Novo Cliente + Entrada na Fila
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                O nome e formatado automaticamente em CAIXA ALTA e o CPF validado
+                com mascara.
+              </p>
+
+              <form
+                onSubmit={handleCreateClienteAndCheckin}
+                className="mt-4 space-y-4"
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <FieldLabel htmlFor="novo-nome">
+                      Nome completo (CAIXA ALTA) *
+                    </FieldLabel>
+                    <Input
+                      id="novo-nome"
+                      required
+                      value={nome}
+                      onChange={(e) =>
+                        setNome(e.target.value.toLocaleUpperCase("pt-BR"))
+                      }
+                      placeholder="EX: MARIA APARECIDA DOS SANTOS"
+                      className="mt-1 uppercase"
+                    />
+                  </div>
+
+                  <div>
+                    <FieldLabel htmlFor="novo-cpf">CPF *</FieldLabel>
+                    <Input
+                      id="novo-cpf"
+                      required
+                      inputMode="numeric"
+                      maxLength={14}
+                      value={cpf}
+                      onChange={(e) => setCpf(formatCpfInput(e.target.value))}
+                      placeholder="000.000.000-00"
+                      className="mt-1 font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <FieldLabel htmlFor="novo-nasc">
+                      Data de nascimento
+                    </FieldLabel>
+                    <Input
+                      id="novo-nasc"
+                      type="date"
+                      value={dataNascimento}
+                      onChange={(e) => setDataNascimento(e.target.value)}
+                      className="mt-1"
+                    />
+                  </div>
+                </div>
+
+                {sugestaoIdade.idade !== null ? (
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--brand-soft)]/60 p-3">
+                    <p className="text-xs font-semibold text-[var(--brand-text)]">
+                      Idade calculada: {sugestaoIdade.idade} anos — Possiveis
+                      beneficios (sugestao visual, clique para selecionar):
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {sugestaoIdade.sugestoes.map((sug) => (
+                        <button
+                          key={sug.beneficio}
+                          type="button"
+                          onClick={() => setBeneficio(sug.beneficio)}
+                          title={sug.motivo}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                            beneficio === sug.beneficio
+                              ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                              : "border-[var(--border-strong)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--brand-primary)]"
+                          }`}
+                        >
+                          {sug.titulo}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <FieldLabel htmlFor="novo-tel">
+                      Telefone principal
+                    </FieldLabel>
+                    <Input
+                      id="novo-tel"
+                      value={telefone}
+                      onChange={(e) => setTelefone(e.target.value)}
+                      placeholder="(11) 99999-9999"
+                      className="mt-1"
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="novo-tel-tipo">
+                      Este telefone pertence ao:
+                    </FieldLabel>
+                    <Select
+                      id="novo-tel-tipo"
+                      value={telefoneTipo}
+                      onChange={(e) =>
+                        setTelefoneTipo(e.target.value as TelefoneTipo)
+                      }
+                      className="mt-1"
+                    >
+                      <option value="titular">Titular (proprio cliente)</option>
+                      <option value="acompanhante">
+                        Acompanhante / Familiar
+                      </option>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-3 sm:grid-cols-3">
+                  <div>
+                    <FieldLabel htmlFor="novo-acomp-nome">
+                      Nome acompanhante (opc.)
+                    </FieldLabel>
+                    <Input
+                      id="novo-acomp-nome"
+                      value={nomeAcompanhante}
+                      onChange={(e) => setNomeAcompanhante(e.target.value)}
+                      placeholder="Nome"
+                      className="mt-1"
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="novo-acomp-vinc">
+                      Vinculo (opc.)
+                    </FieldLabel>
+                    <Input
+                      id="novo-acomp-vinc"
+                      value={vinculoAcompanhante}
+                      onChange={(e) => setVinculoAcompanhante(e.target.value)}
+                      placeholder="Filho(a), conjuge..."
+                      className="mt-1"
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="novo-acomp-tel">
+                      Tel. acompanhante (opc.)
+                    </FieldLabel>
+                    <Input
+                      id="novo-acomp-tel"
+                      value={telefoneAcompanhante}
+                      onChange={(e) => setTelefoneAcompanhante(e.target.value)}
+                      placeholder="(11) 98888-8888"
+                      className="mt-1"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <FieldLabel htmlFor="novo-beneficio">
+                      Tipo de beneficio
+                    </FieldLabel>
+                    <Select
+                      id="novo-beneficio"
+                      value={beneficio}
+                      onChange={(e) => setBeneficio(e.target.value)}
+                      className="mt-1"
+                    >
+                      <option value="">Selecionar beneficio...</option>
+                      {BENEFICIOS_PREVIDENCIARIOS.map((b) => (
+                        <option key={b.value} value={b.value}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  <div>
+                    <FieldLabel htmlFor="novo-mesa">
+                      Mesa de atendimento *
+                    </FieldLabel>
+                    <Select
+                      id="novo-mesa"
+                      value={mesaDestino}
+                      onChange={(e) =>
+                        setMesaDestino(e.target.value as MesaAtendimento)
+                      }
+                      className="mt-1"
+                    >
+                      {MESAS_ATENDIMENTO.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                </div>
+
+                {/* Cadastro Unico */}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <FieldLabel htmlFor="novo-cadunico">
+                      Cadastro Unico (CadUnico)
+                    </FieldLabel>
+                    <Select
+                      id="novo-cadunico"
+                      value={cadUnicoStatus}
+                      onChange={(e) => {
+                        const val = e.target.value as CadUnicoStatus;
+                        setCadUnicoStatus(val);
+                        if (val !== "possui") setCadUnicoData("");
+                      }}
+                      className="mt-1"
+                    >
+                      <option value="nao_informado">Nao informado</option>
+                      <option value="nao_possui">
+                        Nao possui Cadastro Unico
+                      </option>
+                      <option value="possui">Possui Cadastro Unico</option>
+                    </Select>
+                  </div>
+                  {cadUnicoStatus === "possui" ? (
+                    <div>
+                      <FieldLabel htmlFor="novo-cadunico-data">
+                        Ultima atualizacao CadUnico *
+                      </FieldLabel>
+                      <Input
+                        id="novo-cadunico-data"
+                        type="date"
+                        required
+                        value={cadUnicoData}
+                        onChange={(e) => setCadUnicoData(e.target.value)}
+                        className="mt-1"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+
+                {cadUnicoAlert ? (
+                  <Alert tone="warning" className="text-xs">
+                    CadUnico atualizado ha mais de 24 meses. Recomenda-se
+                    orientar atualizacao no CRAS antes do protocolo BPC.
+                  </Alert>
+                ) : null}
+
+                {/* Indicador */}
+                <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">
+                      Indicador (quem indicou)
+                    </span>
+                    <div className="flex gap-2 text-xs">
+                      {(["nenhum", "fixo", "avulso"] as const).map((modo) => (
+                        <button
+                          key={modo}
+                          type="button"
+                          onClick={() => setIndicadorModo(modo)}
+                          className={`rounded-md px-2.5 py-1 font-medium transition ${
+                            indicadorModo === modo
+                              ? "bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {modo === "nenhum"
+                            ? "Sem indicador"
+                            : modo === "fixo"
+                              ? "Fixo do escritorio"
+                              : "Avulso"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {indicadorModo === "fixo" ? (
+                    <div className="space-y-2">
+                      <div className="flex gap-2">
+                        <Select
+                          value={indicadorId}
+                          onChange={(e) => setIndicadorId(e.target.value)}
+                          className="flex-1"
+                        >
+                          <option value="">
+                            Selecione um indicador fixo...
+                          </option>
+                          {indicadores.map((ind) => (
+                            <option key={ind.id} value={ind.id}>
+                              {ind.nome}
+                            </option>
+                          ))}
+                        </Select>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setShowNovoIndicador((v) => !v)}
+                        >
+                          + Novo
+                        </Button>
+                      </div>
+
+                      {showNovoIndicador ? (
+                        <div className="flex gap-2">
+                          <Input
+                            value={novoIndicadorNome}
+                            onChange={(e) =>
+                              setNovoIndicadorNome(e.target.value)
+                            }
+                            placeholder="Nome do novo indicador fixo"
+                            className="flex-1"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={criandoIndicador}
+                            onClick={() => void handleCreateIndicadorRapido()}
+                          >
+                            {criandoIndicador ? "Salvando..." : "Salvar"}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {indicadorModo === "avulso" ? (
+                    <Input
+                      value={indicadorAvulso}
+                      onChange={(e) => setIndicadorAvulso(e.target.value)}
+                      placeholder="Nome de quem indicou (nao cadastrado)"
+                    />
+                  ) : null}
+                </div>
+
+                {/* CID-10 (opcional) */}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <FieldLabel htmlFor="novo-cid-p">
+                      CID-10 Principal (opcional)
+                    </FieldLabel>
+                    <Input
+                      id="novo-cid-p"
+                      value={cidPrincipal}
+                      onChange={(e) =>
+                        setCidPrincipal(e.target.value.toUpperCase())
+                      }
+                      placeholder="Ex: M54.5"
+                      className="mt-1 font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="novo-cid-s">
+                      CIDs Secundarios (separados por virgula)
+                    </FieldLabel>
+                    <Input
+                      id="novo-cid-s"
+                      value={cidsSecundariosRaw}
+                      onChange={(e) =>
+                        setCidsSecundariosRaw(e.target.value.toUpperCase())
+                      }
+                      placeholder="Ex: I10, F32.1"
+                      className="mt-1 font-mono uppercase"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <FieldLabel htmlFor="novo-obs-rec">
+                    Observacao da recepcao (opcional)
+                  </FieldLabel>
+                  <Input
+                    id="novo-obs-rec"
+                    value={observacaoRecepcao}
+                    onChange={(e) => setObservacaoRecepcao(e.target.value)}
+                    placeholder="Ex: Cliente trouxe documentos medicos e RG"
+                    className="mt-1"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setShowNewForm(false)}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button type="submit" disabled={submittingNew}>
+                    {submittingNew
+                      ? "Cadastrando..."
+                      : "Cadastrar e colocar na fila"}
+                  </Button>
+                </div>
+              </form>
+            </Card>
+          ) : null}
+        </div>
+
+        {/* Coluna direita: Fila de espera em tempo real */}
+        <div className="lg:col-span-5">
+          <Card className="p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Aguardando na Recepcao ({aguardando.length})
+                </h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Ordem de chegada (FIFO). Cronometro sincronizado com o
+                  servidor.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={onGoToComercial}
+              >
+                Abrir Comercial
+              </Button>
+            </div>
+
+            {aguardando.length === 0 ? (
+              <div className="mt-4 rounded-xl border border-dashed border-[var(--border-subtle)] p-6 text-center text-xs text-[var(--text-muted)]">
+                Nenhum cliente aguardando na recepcao no momento.
+              </div>
+            ) : (
+              <ul className="mt-4 space-y-2.5">
+                {aguardando.map((item, idx) => {
+                  const waitMs =
+                    nowMs + clockOffsetMs - Date.parse(item.chegou_em);
+                  const waitMin = waitMs / 60000;
+                  const timerTone =
+                    waitMin >= 30
+                      ? "danger"
+                      : waitMin >= 15
+                        ? "warning"
+                        : "neutral";
+
+                  return (
+                    <li
+                      key={item.id}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-[var(--text-muted)]">
+                              #{idx + 1}
+                            </span>
+                            <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                              {item.cliente_nome}
+                            </p>
+                          </div>
+                          <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                            {item.cliente_cpf_mascarado} ·{" "}
+                            {getMesaLabel(item.mesa_destino)}
+                          </p>
+                        </div>
+                        <Badge tone={timerTone}>
+                          Espera: {formatDurationMs(waitMs)}
+                        </Badge>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.beneficio_foco ||
+                          item.cliente_beneficio_interesse ? (
+                            <Badge tone="brand">
+                              {getBeneficioShortLabel(
+                                item.beneficio_foco ??
+                                  item.cliente_beneficio_interesse
+                              )}
+                            </Badge>
+                          ) : null}
+                          {item.observacao_recepcao ? (
+                            <span className="text-[11px] text-[var(--text-secondary)]">
+                              {item.observacao_recepcao}
+                            </span>
+                          ) : null}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCancelTarget(item);
+                            setCancelMotivo("");
+                          }}
+                          className="text-[11px] font-medium text-red-600 hover:underline dark:text-red-400"
+                        >
+                          Remover da fila
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+        </div>
+      </div>
+
+      {/* Modal de cancelamento */}
+      {cancelTarget ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+        >
+          <Card className="w-full max-w-md p-6">
+            <h3
+              id="cancel-dialog-title"
+              className="text-base font-semibold text-[var(--text-primary)]"
+            >
+              Remover cliente da fila
+            </h3>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Cliente: <strong>{cancelTarget.cliente_nome}</strong>. O
+              cancelamento ficara registrado na trilha de auditoria.
+            </p>
+            <form onSubmit={handleConfirmCancel} className="mt-4 space-y-3">
+              <div>
+                <FieldLabel htmlFor="cancel-motivo">
+                  Motivo do cancelamento *
+                </FieldLabel>
+                <Input
+                  id="cancel-motivo"
+                  required
+                  minLength={3}
+                  value={cancelMotivo}
+                  onChange={(e) => setCancelMotivo(e.target.value)}
+                  placeholder="Ex: Cliente precisou sair antes do atendimento"
+                  className="mt-1"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setCancelTarget(null)}
+                >
+                  Voltar
+                </Button>
+                <Button type="submit" variant="danger" disabled={canceling}>
+                  {canceling ? "Removendo..." : "Confirmar remocao"}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      ) : null}
+    </div>
+  );
+}

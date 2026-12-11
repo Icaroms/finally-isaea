@@ -18,13 +18,17 @@ function collectTsFiles(dir: string): string[] {
 describe("GestorPrev Design System boundaries", () => {
   it("garante zero imports de Supabase/infra, zero CDNs externos e zero cookie/storage indevido", () => {
     const root = process.cwd();
-    const uiFiles = collectTsFiles(join(root, "src", "shared", "ui"));
+    const uiFiles = [
+      ...collectTsFiles(join(root, "src", "shared", "ui")),
+      ...collectTsFiles(join(root, "src", "modules", "clientes", "components")),
+    ];
     const pageFiles = [
       join(root, "src", "app", "layout.tsx"),
       join(root, "src", "app", "page.tsx"),
       join(root, "src", "app", "login", "page.tsx"),
       join(root, "src", "app", "mfa", "page.tsx"),
       join(root, "src", "app", "equipe", "page.tsx"),
+      join(root, "src", "app", "clientes", "page.tsx"),
     ];
 
     for (const file of [...uiFiles, ...pageFiles]) {

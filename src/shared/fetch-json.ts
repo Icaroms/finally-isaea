@@ -2,7 +2,16 @@ export async function fetchJsonSafe<T>(
   input: RequestInfo | URL,
   init?: RequestInit
 ): Promise<{ ok: boolean; status: number; data: T | null }> {
-  const response = await fetch(input, init);
+  let response: Response;
+  try {
+    response = await fetch(input, init);
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+    };
+  }
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().includes("application/json")) {
     return {

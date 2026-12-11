@@ -1,0 +1,904 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { fetchJsonSafe } from "@/shared/fetch-json";
+import {
+  BENEFICIOS_PREVIDENCIARIOS,
+  calculateAgeFromIsoDate,
+  getBeneficioShortLabel,
+  getTagAtendimentoLabel,
+  isCadUnicoDesatualizado,
+  normalizeUpperName,
+  parseCidsList,
+  TAGS_ATENDIMENTO,
+  type BeneficioPrevidenciario,
+  type CadUnicoStatus,
+  type TagAtendimento,
+  type TelefoneTipo,
+} from "@/shared/previdenciario";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  FieldLabel,
+  Input,
+  Select,
+} from "@/shared/ui/primitives";
+import { IconX } from "@/shared/ui/icons";
+import type { CarteiraClienteDTO } from "@/modules/clientes/repository";
+import type { IndicadorDTO } from "@/modules/indicadores/repository";
+import type { ChatItemDTO } from "@/modules/chat/repository";
+
+interface CarteiraClientesTabProps {
+  indicadores: IndicadorDTO[];
+}
+
+function getTagTone(
+  tag: TagAtendimento
+): "brand" | "success" | "warning" | "danger" | "neutral" {
+  switch (tag) {
+    case "pagamento":
+      return "success";
+    case "acerto_financeiro":
+      return "warning";
+    case "exigencia_inss":
+      return "danger";
+    case "atendimento":
+      return "brand";
+    default:
+      return "neutral";
+  }
+}
+
+export function CarteiraClientesTab({
+  indicadores,
+}: CarteiraClientesTabProps) {
+  const [clientes, setClientes] = useState<CarteiraClienteDTO[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [appliedQ, setAppliedQ] = useState("");
+  const [beneficioFiltro, setBeneficioFiltro] = useState<string>("");
+
+  // Drawer selecionado
+  const [selected, setSelected] = useState<CarteiraClienteDTO | null>(null);
+  const [drawerTab, setDrawerTab] = useState<"mensagens" | "ficha">(
+    "mensagens"
+  );
+
+  // Mensagens do cliente
+  const [mensagens, setMensagens] = useState<ChatItemDTO[]>([]);
+  const [loadingMsgs, setLoadingMsgs] = useState(false);
+  const [novaMensagem, setNovaMensagem] = useState("");
+  const [novaTag, setNovaTag] = useState<TagAtendimento>("atendimento");
+  const [enviandoMsg, setEnviandoMsg] = useState(false);
+  const [drawerFeedback, setDrawerFeedback] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  // Ficha editavel
+  const [editNome, setEditNome] = useState("");
+  const [editNasc, setEditNasc] = useState("");
+  const [editTel, setEditTel] = useState("");
+  const [editTelTipo, setEditTelTipo] = useState<TelefoneTipo>("titular");
+  const [editAcompNome, setEditAcompNome] = useState("");
+  const [editAcompVinc, setEditAcompVinc] = useState("");
+  const [editAcompTel, setEditAcompTel] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editBeneficio, setEditBeneficio] = useState("");
+  const [editCadStatus, setEditCadStatus] =
+    useState<CadUnicoStatus>("nao_informado");
+  const [editCadData, setEditCadData] = useState("");
+  const [editIndModo, setEditIndModo] = useState<"nenhum" | "fixo" | "avulso">(
+    "nenhum"
+  );
+  const [editIndId, setEditIndId] = useState("");
+  const [editIndAvulso, setEditIndAvulso] = useState("");
+  const [editCidPrincipal, setEditCidPrincipal] = useState("");
+  const [editCidsSecRaw, setEditCidsSecRaw] = useState("");
+  const [editObs, setEditObs] = useState("");
+  const [savingFicha, setSavingFicha] = useState(false);
+
+  const loadCarteira = useCallback(
+    async (searchValue: string, beneficioValue: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const qs = new URLSearchParams();
+        if (searchValue.trim()) qs.set("q", searchValue.trim());
+        if (beneficioValue) qs.set("beneficio", beneficioValue);
+        const res = await fetchJsonSafe<{
+          clientes?: CarteiraClienteDTO[];
+          error?: string;
+        }>(`/api/clientes/carteira?${qs.toString()}`, { cache: "no-store" });
+
+        if (!res.ok) {
+          setError(res.data?.error ?? "Falha ao carregar base de clientes.");
+          setClientes([]);
+          return;
+        }
+        setClientes(res.data?.clientes ?? []);
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    let active = true;
+    const qs = new URLSearchParams();
+    if (appliedQ.trim()) qs.set("q", appliedQ.trim());
+    if (beneficioFiltro) qs.set("beneficio", beneficioFiltro);
+    void fetchJsonSafe<{
+      clientes?: CarteiraClienteDTO[];
+      error?: string;
+    }>(`/api/clientes/carteira?${qs.toString()}`, { cache: "no-store" }).then(
+      (res) => {
+        if (!active) return;
+        if (!res.ok) {
+          setError(res.data?.error ?? "Falha ao carregar base de clientes.");
+          setClientes([]);
+        } else {
+          setError(null);
+          setClientes(res.data?.clientes ?? []);
+        }
+        setLoading(false);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [appliedQ, beneficioFiltro]);
+
+  useEffect(() => {
+    if (!selected) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setSelected(null);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selected]);
+
+  const loadMensagensCliente = useCallback(async (clienteId: string) => {
+    setLoadingMsgs(true);
+    try {
+      const res = await fetchJsonSafe<{
+        mensagens?: ChatItemDTO[];
+        error?: string;
+      }>(`/api/clientes/${clienteId}/chat`, { cache: "no-store" });
+      if (res.ok && res.data?.mensagens) {
+        setMensagens(res.data.mensagens);
+      } else {
+        setMensagens([]);
+      }
+    } finally {
+      setLoadingMsgs(false);
+    }
+  }, []);
+
+  function openClientDrawer(item: CarteiraClienteDTO) {
+    setSelected(item);
+    setDrawerTab("mensagens");
+    setDrawerFeedback(null);
+    setNovaMensagem("");
+    setNovaTag("atendimento");
+
+    // Popular ficha editavel
+    setEditNome(item.nome_completo);
+    setEditNasc(item.data_nascimento ?? "");
+    setEditTel(item.telefone ?? "");
+    setEditTelTipo(item.telefone_tipo ?? "titular");
+    setEditAcompNome(item.nome_acompanhante ?? "");
+    setEditAcompVinc(item.vinculo_acompanhante ?? "");
+    setEditAcompTel(item.telefone_acompanhante ?? "");
+    setEditEmail(item.email ?? "");
+    setEditBeneficio(item.beneficio_interesse ?? "");
+    setEditCadStatus(item.cadunico_status ?? "nao_informado");
+    setEditCadData(item.cadunico_ultima_atualizacao ?? "");
+    if (item.indicador_id) {
+      setEditIndModo("fixo");
+      setEditIndId(item.indicador_id);
+      setEditIndAvulso("");
+    } else if (item.indicador_avulso) {
+      setEditIndModo("avulso");
+      setEditIndId("");
+      setEditIndAvulso(item.indicador_avulso);
+    } else {
+      setEditIndModo("nenhum");
+      setEditIndId("");
+      setEditIndAvulso("");
+    }
+    setEditCidPrincipal(item.cid_principal ?? "");
+    setEditCidsSecRaw((item.cids_secundarios ?? []).join(", "));
+    setEditObs(item.observacoes_gerais ?? "");
+
+    void loadMensagensCliente(item.id);
+  }
+
+  async function handleSearchSubmit(e: FormEvent) {
+    e.preventDefault();
+    setAppliedQ(q);
+    await loadCarteira(q, beneficioFiltro);
+  }
+
+  async function handleSendMensagem(e: FormEvent) {
+    e.preventDefault();
+    if (!selected || !novaMensagem.trim()) return;
+    setEnviandoMsg(true);
+    setDrawerFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{
+        mensagem?: ChatItemDTO;
+        error?: string;
+      }>(`/api/clientes/${selected.id}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mensagem: novaMensagem.trim(),
+          tipo_evento: "atendimento_cliente",
+          tag_atendimento: novaTag,
+          fixada: false,
+        }),
+      });
+      if (!res.ok) {
+        setDrawerFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Falha ao registrar mensagem.",
+        });
+        return;
+      }
+      setNovaMensagem("");
+      setDrawerFeedback({
+        tone: "success",
+        text: "Mensagem registrada no historico do cliente.",
+      });
+      await loadMensagensCliente(selected.id);
+      await loadCarteira(q, beneficioFiltro);
+    } finally {
+      setEnviandoMsg(false);
+    }
+  }
+
+  async function handleSaveFicha(e: FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+    setSavingFicha(true);
+    setDrawerFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{
+        cliente?: Partial<CarteiraClienteDTO>;
+        error?: string;
+      }>(`/api/clientes/${selected.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nome_completo: normalizeUpperName(editNome),
+          data_nascimento: editNasc || null,
+          telefone: editTel.trim() || null,
+          telefone_tipo: editTelTipo,
+          nome_acompanhante: editAcompNome.trim() || null,
+          vinculo_acompanhante: editAcompVinc.trim() || null,
+          telefone_acompanhante: editAcompTel.trim() || null,
+          email: editEmail.trim() || null,
+          beneficio_interesse:
+            (editBeneficio || null) as BeneficioPrevidenciario | null,
+          cadunico_status: editCadStatus,
+          cadunico_ultima_atualizacao:
+            editCadStatus === "possui" ? editCadData || null : null,
+          indicador_id: editIndModo === "fixo" ? editIndId || null : null,
+          indicador_avulso:
+            editIndModo === "avulso" ? editIndAvulso.trim() || null : null,
+          cid_principal: editCidPrincipal.trim() || null,
+          cids_secundarios: parseCidsList(editCidsSecRaw),
+          observacoes_gerais: editObs.trim() || null,
+        }),
+      });
+
+      if (!res.ok) {
+        setDrawerFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Falha ao atualizar ficha do cliente.",
+        });
+        return;
+      }
+
+      if (res.data?.cliente) {
+        setSelected((prev) =>
+          prev ? { ...prev, ...res.data?.cliente } : prev
+        );
+      }
+
+      setDrawerFeedback({
+        tone: "success",
+        text: "Ficha do cliente atualizada e auditada com sucesso.",
+      });
+      await loadCarteira(appliedQ, beneficioFiltro);
+    } finally {
+      setSavingFicha(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Busca + Filtro por Beneficio */}
+      <Card className="space-y-4 p-4">
+        <form
+          onSubmit={handleSearchSubmit}
+          className="flex flex-col gap-2 sm:flex-row"
+        >
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Buscar cliente por nome ou CPF completo (11 digitos)..."
+            className="flex-1"
+          />
+          <Button type="submit" variant="secondary">
+            Filtrar
+          </Button>
+        </form>
+
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setBeneficioFiltro("")}
+            className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+              beneficioFiltro === ""
+                ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+            }`}
+          >
+            Todos os Beneficios
+          </button>
+          {BENEFICIOS_PREVIDENCIARIOS.map((b) => (
+            <button
+              key={b.value}
+              type="button"
+              onClick={() => setBeneficioFiltro(b.value)}
+              className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                beneficioFiltro === b.value
+                  ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+              }`}
+            >
+              {b.shortLabel}
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      {error ? (
+        <Alert tone="error" role="alert">
+          {error}
+        </Alert>
+      ) : null}
+
+      {/* Lista Unica por Cliente */}
+      <Card className="overflow-hidden">
+        {loading ? (
+          <p className="p-6 text-sm text-[var(--text-muted)]">
+            Carregando carteira de clientes...
+          </p>
+        ) : clientes.length === 0 ? (
+          <p className="p-8 text-center text-sm text-[var(--text-muted)]">
+            Nenhum cliente encontrado com os filtros atuais.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-[var(--border-subtle)] text-left text-sm">
+              <thead className="bg-[var(--surface-muted)] text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                <tr>
+                  <th className="px-4 py-3">Cliente</th>
+                  <th className="px-4 py-3">Beneficios</th>
+                  <th className="px-4 py-3">Contato / CadUnico</th>
+                  <th className="px-4 py-3">Indicador</th>
+                  <th className="px-4 py-3 text-right">Dossie</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {clientes.map((cl) => {
+                  const idade = calculateAgeFromIsoDate(cl.data_nascimento);
+                  const cadAlert = isCadUnicoDesatualizado(
+                    cl.cadunico_status,
+                    cl.cadunico_ultima_atualizacao
+                  );
+                  return (
+                    <tr
+                      key={cl.id}
+                      className="transition hover:bg-[var(--surface-muted)]/60"
+                    >
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-[var(--text-primary)]">
+                          {cl.nome_completo}
+                        </p>
+                        <p className="text-xs text-[var(--text-muted)]">
+                          {cl.cpf_mascarado}
+                          {idade !== null ? ` · ${idade} anos` : ""}
+                          {cl.cid_principal
+                            ? ` · CID: ${cl.cid_principal}`
+                            : ""}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {cl.beneficios.length === 0 ? (
+                            <Badge tone="neutral">Nao definido</Badge>
+                          ) : (
+                            cl.beneficios.map((b) => (
+                              <Badge key={b} tone="brand">
+                                {getBeneficioShortLabel(b)}
+                              </Badge>
+                            ))
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <p className="text-[var(--text-secondary)]">
+                          {cl.telefone ?? "Sem telefone"}{" "}
+                          {cl.telefone ? `(${cl.telefone_tipo})` : ""}
+                        </p>
+                        <div className="mt-1">
+                          {cl.cadunico_status === "nao_possui" ? (
+                            <Badge tone="neutral">Sem CadUnico</Badge>
+                          ) : cl.cadunico_status === "possui" ? (
+                            <Badge tone={cadAlert ? "warning" : "success"}>
+                              CadUnico: {cl.cadunico_ultima_atualizacao}
+                              {cadAlert ? " (>24m)" : ""}
+                            </Badge>
+                          ) : (
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              CadUnico nao informado
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-[var(--text-secondary)]">
+                        {cl.indicador_nome ?? cl.indicador_avulso ?? "-"}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => openClientDrawer(cl)}
+                        >
+                          Abrir ficha ({cl.total_mensagens} msgs)
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {/* Slide-over Drawer: Mensagens com Tags + Ficha Completa Editavel */}
+      {selected ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Dossie de ${selected.nome_completo}`}
+          className="fixed inset-0 z-50 flex justify-end bg-slate-950/55"
+        >
+          <button
+            type="button"
+            aria-label="Fechar dossie"
+            onClick={() => setSelected(null)}
+            className="flex-1"
+          />
+          <div className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
+              <div className="min-w-0">
+                <h3 className="truncate text-base font-semibold text-[var(--text-primary)]">
+                  {selected.nome_completo}
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  {selected.cpf_mascarado}
+                  {selected.cid_principal
+                    ? ` · CID Principal: ${selected.cid_principal}`
+                    : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                aria-label="Fechar"
+                className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+              >
+                <IconX className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex gap-2 border-b border-[var(--border-subtle)] px-5 py-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerTab("mensagens");
+                  setDrawerFeedback(null);
+                }}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  drawerTab === "mensagens"
+                    ? "bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Mensagens & Historico ({mensagens.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerTab("ficha");
+                  setDrawerFeedback(null);
+                }}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  drawerTab === "ficha"
+                    ? "bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Ficha Completa & CID-10
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              {drawerFeedback ? (
+                <Alert tone={drawerFeedback.tone} className="mb-4 text-xs">
+                  {drawerFeedback.text}
+                </Alert>
+              ) : null}
+
+              {drawerTab === "mensagens" ? (
+                <div className="space-y-5">
+                  {/* Nova mensagem com Tag */}
+                  <form
+                    onSubmit={handleSendMensagem}
+                    className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--text-primary)]">
+                        Registrar ocorrencia / atendimento
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {TAGS_ATENDIMENTO.map((t) => (
+                          <button
+                            key={t.value}
+                            type="button"
+                            onClick={() => setNovaTag(t.value)}
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                              novaTag === t.value
+                                ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                                : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <textarea
+                      rows={3}
+                      required
+                      value={novaMensagem}
+                      onChange={(e) => setNovaMensagem(e.target.value)}
+                      placeholder="Ex: Cliente compareceu para pagamento da parcela / acerto financeiro / entrega de laudo..."
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-ring)]"
+                    />
+
+                    <div className="flex justify-end">
+                      <Button type="submit" size="sm" disabled={enviandoMsg}>
+                        {enviandoMsg
+                          ? "Registrando..."
+                          : "Salvar mensagem"}
+                      </Button>
+                    </div>
+                  </form>
+
+                  {/* Baloes de mensagem */}
+                  {loadingMsgs ? (
+                    <p className="text-xs text-[var(--text-muted)]">
+                      Carregando historico...
+                    </p>
+                  ) : mensagens.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-[var(--border-subtle)] p-6 text-center text-xs text-[var(--text-muted)]">
+                      Nenhuma mensagem registrada ainda para este cliente.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {mensagens.map((msg) => (
+                        <div
+                          key={msg.id}
+                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/30 p-3.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Badge tone={getTagTone(msg.tag_atendimento)}>
+                                {getTagAtendimentoLabel(msg.tag_atendimento)}
+                              </Badge>
+                              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                {msg.autor_nome}
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              {new Date(msg.criado_em).toLocaleString("pt-BR")}
+                            </span>
+                          </div>
+                          <p className="mt-2 whitespace-pre-wrap text-sm leading-5 text-[var(--text-secondary)]">
+                            {msg.mensagem}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={handleSaveFicha} className="space-y-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <FieldLabel htmlFor="edit-nome">
+                        Nome completo (CAIXA ALTA)
+                      </FieldLabel>
+                      <Input
+                        id="edit-nome"
+                        required
+                        value={editNome}
+                        onChange={(e) =>
+                          setEditNome(e.target.value.toLocaleUpperCase("pt-BR"))
+                        }
+                        className="mt-1 uppercase"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="edit-nasc">
+                        Data de nascimento
+                      </FieldLabel>
+                      <Input
+                        id="edit-nasc"
+                        type="date"
+                        value={editNasc}
+                        onChange={(e) => setEditNasc(e.target.value)}
+                        className="mt-1"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="edit-benef">
+                        Beneficio principal
+                      </FieldLabel>
+                      <Select
+                        id="edit-benef"
+                        value={editBeneficio}
+                        onChange={(e) => setEditBeneficio(e.target.value)}
+                        className="mt-1"
+                      >
+                        <option value="">Nao definido</option>
+                        {BENEFICIOS_PREVIDENCIARIOS.map((b) => (
+                          <option key={b.value} value={b.value}>
+                            {b.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="edit-tel">Telefone</FieldLabel>
+                      <Input
+                        id="edit-tel"
+                        value={editTel}
+                        onChange={(e) => setEditTel(e.target.value)}
+                        className="mt-1"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="edit-tel-tipo">
+                        Titularidade do telefone
+                      </FieldLabel>
+                      <Select
+                        id="edit-tel-tipo"
+                        value={editTelTipo}
+                        onChange={(e) =>
+                          setEditTelTipo(e.target.value as TelefoneTipo)
+                        }
+                        className="mt-1"
+                      >
+                        <option value="titular">Titular</option>
+                        <option value="acompanhante">Acompanhante</option>
+                      </Select>
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="edit-acomp-nome">
+                        Nome acompanhante
+                      </FieldLabel>
+                      <Input
+                        id="edit-acomp-nome"
+                        value={editAcompNome}
+                        onChange={(e) => setEditAcompNome(e.target.value)}
+                        className="mt-1"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="edit-acomp-vinc">
+                        Vinculo acompanhante
+                      </FieldLabel>
+                      <Input
+                        id="edit-acomp-vinc"
+                        value={editAcompVinc}
+                        onChange={(e) => setEditAcompVinc(e.target.value)}
+                        className="mt-1"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="edit-acomp-tel">
+                        Telefone acompanhante
+                      </FieldLabel>
+                      <Input
+                        id="edit-acomp-tel"
+                        value={editAcompTel}
+                        onChange={(e) => setEditAcompTel(e.target.value)}
+                        className="mt-1"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="edit-email">E-mail</FieldLabel>
+                      <Input
+                        id="edit-email"
+                        type="email"
+                        value={editEmail}
+                        onChange={(e) => setEditEmail(e.target.value)}
+                        className="mt-1"
+                      />
+                    </div>
+                  </div>
+
+                  {/* CadUnico */}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <FieldLabel htmlFor="edit-cad">Cadastro Unico</FieldLabel>
+                      <Select
+                        id="edit-cad"
+                        value={editCadStatus}
+                        onChange={(e) => {
+                          const v = e.target.value as CadUnicoStatus;
+                          setEditCadStatus(v);
+                          if (v !== "possui") setEditCadData("");
+                        }}
+                        className="mt-1"
+                      >
+                        <option value="nao_informado">Nao informado</option>
+                        <option value="nao_possui">Nao possui</option>
+                        <option value="possui">Possui</option>
+                      </Select>
+                    </div>
+                    {editCadStatus === "possui" ? (
+                      <div>
+                        <FieldLabel htmlFor="edit-cad-data">
+                          Ultima atualizacao CadUnico
+                        </FieldLabel>
+                        <Input
+                          id="edit-cad-data"
+                          type="date"
+                          required
+                          value={editCadData}
+                          onChange={(e) => setEditCadData(e.target.value)}
+                          className="mt-1"
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Indicador */}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <FieldLabel htmlFor="edit-ind-modo">
+                        Tipo de indicador
+                      </FieldLabel>
+                      <Select
+                        id="edit-ind-modo"
+                        value={editIndModo}
+                        onChange={(e) =>
+                          setEditIndModo(
+                            e.target.value as "nenhum" | "fixo" | "avulso"
+                          )
+                        }
+                        className="mt-1"
+                      >
+                        <option value="nenhum">Sem indicador</option>
+                        <option value="fixo">Indicador fixo</option>
+                        <option value="avulso">Indicador avulso</option>
+                      </Select>
+                    </div>
+                    {editIndModo === "fixo" ? (
+                      <div>
+                        <FieldLabel htmlFor="edit-ind-id">
+                          Indicador cadastrado
+                        </FieldLabel>
+                        <Select
+                          id="edit-ind-id"
+                          value={editIndId}
+                          onChange={(e) => setEditIndId(e.target.value)}
+                          className="mt-1"
+                        >
+                          <option value="">Selecionar...</option>
+                          {indicadores.map((ind) => (
+                            <option key={ind.id} value={ind.id}>
+                              {ind.nome}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                    ) : editIndModo === "avulso" ? (
+                      <div>
+                        <FieldLabel htmlFor="edit-ind-av">
+                          Nome do indicador avulso
+                        </FieldLabel>
+                        <Input
+                          id="edit-ind-av"
+                          value={editIndAvulso}
+                          onChange={(e) => setEditIndAvulso(e.target.value)}
+                          className="mt-1"
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* CID-10 */}
+                  <div className="grid gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-3 sm:grid-cols-2">
+                    <div>
+                      <FieldLabel htmlFor="edit-cid-p">
+                        CID-10 Principal
+                      </FieldLabel>
+                      <Input
+                        id="edit-cid-p"
+                        value={editCidPrincipal}
+                        onChange={(e) =>
+                          setEditCidPrincipal(e.target.value.toUpperCase())
+                        }
+                        placeholder="Ex: M54.5"
+                        className="mt-1 font-mono uppercase"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="edit-cid-s">
+                        CIDs Secundarios (virgula)
+                      </FieldLabel>
+                      <Input
+                        id="edit-cid-s"
+                        value={editCidsSecRaw}
+                        onChange={(e) =>
+                          setEditCidsSecRaw(e.target.value.toUpperCase())
+                        }
+                        placeholder="Ex: I10, F32.1"
+                        className="mt-1 font-mono uppercase"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <FieldLabel htmlFor="edit-obs">
+                      Observacoes gerais
+                    </FieldLabel>
+                    <textarea
+                      id="edit-obs"
+                      rows={3}
+                      value={editObs}
+                      onChange={(e) => setEditObs(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-ring)]"
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <Button type="submit" disabled={savingFicha}>
+                      {savingFicha ? "Salvando..." : "Salvar alteracoes"}
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
