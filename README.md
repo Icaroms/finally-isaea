@@ -10,9 +10,10 @@ Plataforma web interna para escritórios previdenciários construída em arquite
   - [ADR-0003: Modelagem Clientes vs Casos, Soft Delete e Auditoria](./docs/adr/0003-modelagem-clientes-vs-casos-soft-delete-e-auditoria.md)
   - [ADR-0004: Pipeline Seguro de Documentos e `StorageService`](./docs/adr/0004-pipeline-documentos-direct-to-storage-e-storage-service.md)
 
-## Stack Alvo
+## Stack e Interface Base (`GestorPrev`)
 
-- **Frontend / BFF:** Next.js (App Router), TypeScript, Tailwind CSS, Zod
+- **Frontend / BFF:** Next.js (App Router), TypeScript, Tailwind CSS v4, Zod
+- **Design System Base:** tokens semânticos Light/Dark (`src/app/globals.css`), alternância de tema (`src/shared/ui/theme.tsx`), primitivos base (`src/shared/ui/primitives.tsx`) e shell interno com barra lateral colapsável + topo compacto (`src/shared/ui/AppShell.tsx`)
 - **Banco e Auth:** PostgreSQL via Supabase (SQL puro versionado com Supabase CLI, `@supabase/ssr` com cookies `HttpOnly`, RLS real)
 - **Storage Privado:** Interface `StorageService` (S3-compatible: Supabase Storage na Fase 1, migração opcional para Cloudflare R2 sob gatilho de uso)
 - **Testes:** `supabase test db` (pgTAP) / Vitest / Playwright
