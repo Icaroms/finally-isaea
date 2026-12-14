@@ -6,7 +6,6 @@ import {
   BENEFICIOS_PREVIDENCIARIOS,
   calculateAgeFromIsoDate,
   formatCpfInput,
-  formatDurationMs,
   formatPhoneInput,
   getBeneficioShortLabel,
   getMesaLabel,
@@ -21,11 +20,10 @@ import {
   type TelefoneAdicional,
   type TelefoneTipo,
 } from "@/shared/previdenciario";
-import { IconMessageSquare, IconX } from "@/shared/ui/icons";
-import {
-  RichMessageContent,
-  RichMessageEditor,
-} from "@/modules/clientes/components/RichMessageBox";
+import { IconMessageSquare } from "@/shared/ui/icons";
+import { RichMessageEditor } from "@/modules/clientes/components/RichMessageBox";
+import { LiveTimer } from "@/modules/clientes/components/LiveTimer";
+import type { DrawerTab } from "@/modules/clientes/components/ClientDossierDrawer";
 import {
   Alert,
   Badge,
@@ -43,20 +41,20 @@ interface RecepcaoTabProps {
   atendimentos: AtendimentoDiaDTO[];
   indicadores: IndicadorDTO[];
   clockOffsetMs: number;
-  nowMs: number;
   onRefreshAtendimentos: () => Promise<void>;
   onRefreshIndicadores: () => Promise<void>;
   onGoToComercial: () => void;
+  onOpenClientDrawer: (clienteId: string, tab?: DrawerTab) => void;
 }
 
 export function RecepcaoTab({
   atendimentos,
   indicadores,
   clockOffsetMs,
-  nowMs,
   onRefreshAtendimentos,
   onRefreshIndicadores,
   onGoToComercial,
+  onOpenClientDrawer,
 }: RecepcaoTabProps) {
   // Busca rapida (cliente ja cadastrado)
   const [searchTerm, setSearchTerm] = useState("");
@@ -110,27 +108,24 @@ export function RecepcaoTab({
   );
   const [cancelMotivo, setCancelMotivo] = useState("");
   const [canceling, setCanceling] = useState(false);
-  const [noteModalItem, setNoteModalItem] =
-    useState<AtendimentoDiaDTO | null>(null);
 
   useEffect(() => {
-    if (!cancelTarget && !noteModalItem) return;
+    if (!cancelTarget) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setCancelTarget(null);
-        setNoteModalItem(null);
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cancelTarget, noteModalItem]);
+  }, [cancelTarget]);
 
   useEffect(() => {
     const term = searchTerm.trim();
     if (term.length < 2) {
       return;
     }
-    let active = true;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       setSearching(true);
       setSearchTouched(true);
@@ -140,8 +135,9 @@ export function RecepcaoTab({
         error?: string;
       }>(`/api/clientes/carteira?${qs.toString()}`, {
         cache: "no-store",
+        signal: controller.signal,
       }).then((res) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         if (res.ok) {
           setSearchResults(res.data?.clientes ?? []);
         }
@@ -150,8 +146,8 @@ export function RecepcaoTab({
     }, 250);
 
     return () => {
-      active = false;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [searchTerm]);
 
@@ -240,7 +236,10 @@ export function RecepcaoTab({
       });
       setSelectedExisting(null);
       setQuickObs("");
-      setQuickBeneficio("");
+      setQuickBeneficio("avaliar");
+      setSearchTerm("");
+      setSearchResults([]);
+      setSearchTouched(false);
       await onRefreshAtendimentos();
     } finally {
       setCheckingIn(false);
@@ -522,9 +521,15 @@ export function RecepcaoTab({
                             variant={isSelected ? "primary" : "secondary"}
                             onClick={() => {
                               setSelectedExisting(item);
-                              setQuickBeneficio(
-                                item.beneficio_interesse ?? "avaliar"
+                              const evaluated = item.beneficios_avaliados?.find(
+                                (b) => b && (b as string) !== "avaliar"
                               );
+                              const fallback =
+                                item.beneficio_interesse &&
+                                item.beneficio_interesse !== "avaliar"
+                                  ? item.beneficio_interesse
+                                  : "avaliar";
+                              setQuickBeneficio(evaluated ?? fallback);
                             }}
                           >
                             {isSelected ? "Selecionado" : "Colocar na fila"}
@@ -1123,15 +1128,6 @@ export function RecepcaoTab({
             ) : (
               <div className="mt-4 divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)]">
                 {aguardando.map((item, idx) => {
-                  const waitMs =
-                    nowMs + clockOffsetMs - Date.parse(item.chegou_em);
-                  const waitMin = waitMs / 60000;
-                  const timerTone =
-                    waitMin >= 30
-                      ? "danger"
-                      : waitMin >= 15
-                        ? "warning"
-                        : "neutral";
                   const idade = calculateAgeFromIsoDate(
                     item.cliente_data_nascimento
                   );
@@ -1180,28 +1176,24 @@ export function RecepcaoTab({
                             )}
                           </Badge>
                         ) : null}
-                        <Badge tone={timerTone}>
-                          Espera: {formatDurationMs(waitMs)}
-                        </Badge>
+                        <LiveTimer
+                          sinceIso={item.chegou_em}
+                          clockOffsetMs={clockOffsetMs}
+                          prefix="Espera: "
+                          mode="wait"
+                        />
 
                         <button
                           type="button"
-                          onClick={() => setNoteModalItem(item)}
-                          disabled={!hasObs}
-                          title={
-                            hasObs
-                              ? "Ver observacao da recepcao"
-                              : "Sem observacao registrada"
+                          onClick={() =>
+                            onOpenClientDrawer(item.cliente_id, "mensagens")
                           }
-                          aria-label={
-                            hasObs
-                              ? `Ver observacao de ${item.cliente_nome}`
-                              : `Sem observacao para ${item.cliente_nome}`
-                          }
+                          title="Abrir atualizacoes, arquivos e ficha do cliente"
+                          aria-label={`Abrir atualizacoes de ${item.cliente_nome}`}
                           className={`relative rounded-lg border p-1.5 transition ${
                             hasObs
                               ? "border-[var(--brand-primary)]/50 bg-[var(--brand-soft)] text-[var(--brand-text)] hover:bg-[var(--brand-primary)] hover:text-white"
-                              : "cursor-default border-[var(--border-subtle)] text-[var(--text-muted)] opacity-45"
+                              : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)]"
                           }`}
                         >
                           <IconMessageSquare className="h-4 w-4" />
@@ -1229,45 +1221,6 @@ export function RecepcaoTab({
           </Card>
         </div>
       </div>
-
-      {/* Modal de Observacao da Recepcao */}
-      {noteModalItem ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="note-dialog-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
-        >
-          <Card className="w-full max-w-md p-5">
-            <div className="flex items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
-              <div>
-                <h3
-                  id="note-dialog-title"
-                  className="text-sm font-semibold text-[var(--text-primary)]"
-                >
-                  Observacao da Recepcao
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {noteModalItem.cliente_nome}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNoteModalItem(null)}
-                aria-label="Fechar observacao"
-                className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"
-              >
-                <IconX className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-3">
-              <RichMessageContent
-                content={noteModalItem.observacao_recepcao ?? ""}
-              />
-            </div>
-          </Card>
-        </div>
-      ) : null}
 
       {/* Modal de cancelamento */}
       {cancelTarget ? (

@@ -14,8 +14,8 @@ import {
 } from "@/shared/previdenciario";
 import {
   IconArrowRightLeft,
+  IconLock,
   IconMessageSquare,
-  IconX,
 } from "@/shared/ui/icons";
 import {
   Alert,
@@ -23,12 +23,12 @@ import {
   Button,
   Card,
   FieldLabel,
+  Input,
   Select,
 } from "@/shared/ui/primitives";
-import {
-  RichMessageContent,
-  RichMessageEditor,
-} from "@/modules/clientes/components/RichMessageBox";
+import { RichMessageEditor } from "@/modules/clientes/components/RichMessageBox";
+import { LiveTimer } from "@/modules/clientes/components/LiveTimer";
+import type { DrawerTab } from "@/modules/clientes/components/ClientDossierDrawer";
 import type { AtendimentoDiaDTO } from "@/modules/atendimentos/repository";
 import type { AtendenteAtivoDTO } from "@/modules/cargos/repository";
 
@@ -36,29 +36,22 @@ interface ComercialTabProps {
   atendimentos: AtendimentoDiaDTO[];
   atendentes: AtendenteAtivoDTO[];
   clockOffsetMs: number;
-  nowMs: number;
   onRefresh: () => Promise<void>;
+  onOpenClientDrawer: (clienteId: string, tab?: DrawerTab) => void;
 }
 
 export function ComercialTab({
   atendimentos,
   atendentes,
   clockOffsetMs,
-  nowMs,
   onRefresh,
+  onOpenClientDrawer,
 }: ComercialTabProps) {
   const [mesaFiltro, setMesaFiltro] = useState<"todas" | MesaAtendimento>(
     "todas"
   );
   const [pullingId, setPullingId] = useState<string | null>(null);
   const [showAtendidos, setShowAtendidos] = useState(false);
-
-  // Modal de observacao/resumo
-  const [noteModal, setNoteModal] = useState<{
-    title: string;
-    subtitle: string;
-    content: string;
-  } | null>(null);
 
   // Redirecionamento rapido (sem puxar)
   const [redirectOpenId, setRedirectOpenId] = useState<string | null>(null);
@@ -78,6 +71,7 @@ export function ComercialTab({
   >([]);
   const [contratoAssinado, setContratoAssinado] = useState(false);
   const [procuracaoAssinada, setProcuracaoAssinada] = useState(false);
+  const [senhaGovFinish, setSenhaGovFinish] = useState("");
   const [finishing, setFinishing] = useState(false);
 
   const [feedback, setFeedback] = useState<{
@@ -86,17 +80,16 @@ export function ComercialTab({
   } | null>(null);
 
   useEffect(() => {
-    if (!finishTarget && !noteModal && !redirectOpenId) return;
+    if (!finishTarget && !redirectOpenId) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setFinishTarget(null);
-        setNoteModal(null);
         setRedirectOpenId(null);
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [finishTarget, noteModal, redirectOpenId]);
+  }, [finishTarget, redirectOpenId]);
 
   const filtered = useMemo(() => {
     if (mesaFiltro === "todas") return atendimentos;
@@ -208,12 +201,27 @@ export function ComercialTab({
         return;
       }
 
+      let govWarning = "";
+      if (senhaGovFinish.trim()) {
+        const govRes = await fetchJsonSafe<{ error?: string }>(
+          `/api/clientes/${finishTarget.cliente_id}/sensivel`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ senha_gov: senhaGovFinish.trim() }),
+          }
+        );
+        if (!govRes.ok) {
+          govWarning = ` (Atencao: senha Gov.br nao salva — ${govRes.data?.error ?? "verifique MFA"})`;
+        }
+      }
+
       const encMsg = encaminharMesa
         ? ` e encaminhado para ${getMesaLabel(encaminharMesa)}`
         : "";
       setFeedback({
-        tone: "success",
-        text: `Atendimento de ${finishTarget.cliente_nome} encerrado${encMsg}.`,
+        tone: govWarning ? "warning" : "success",
+        text: `Atendimento de ${finishTarget.cliente_nome} encerrado${encMsg}.${govWarning}`,
       });
       setFinishTarget(null);
       setResumo("");
@@ -221,6 +229,7 @@ export function ComercialTab({
       setBeneficiosAvaliados([]);
       setContratoAssinado(false);
       setProcuracaoAssinada(false);
+      setSenhaGovFinish("");
       await onRefresh();
     } finally {
       setFinishing(false);
@@ -322,11 +331,7 @@ export function ComercialTab({
           ) : (
             <div className="mt-3 divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--brand-primary)]/35 bg-[var(--brand-soft)]/25">
               {emAtendimento.map((item) => {
-                const startMs = item.iniciou_atendimento_em
-                  ? Date.parse(item.iniciou_atendimento_em)
-                  : Date.parse(item.chegou_em);
-                const durMs = nowMs + clockOffsetMs - startMs;
-                const isOver2h = durMs >= 2 * 60 * 60 * 1000;
+                const startIso = item.iniciou_atendimento_em ?? item.chegou_em;
                 const idade = calculateAgeFromIsoDate(
                   item.cliente_data_nascimento
                 );
@@ -371,37 +376,25 @@ export function ComercialTab({
                           ? ` (${item.atendente_cargo})`
                           : ""}
                       </p>
-                      {isOver2h ? (
-                        <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
-                          Atendimento aberto ha mais de 2h. Lembre-se de
-                          encerrar.
-                        </p>
-                      ) : null}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone={isOver2h ? "danger" : "brand"}>
-                        Duracao: {formatDurationMs(durMs)}
-                      </Badge>
+                      <LiveTimer
+                        sinceIso={startIso}
+                        clockOffsetMs={clockOffsetMs}
+                        prefix="Duracao: "
+                        mode="duration"
+                      />
                       <button
                         type="button"
-                        disabled={!hasObs}
                         onClick={() =>
-                          setNoteModal({
-                            title: "Observacao da Recepcao",
-                            subtitle: item.cliente_nome,
-                            content: item.observacao_recepcao ?? "",
-                          })
+                          onOpenClientDrawer(item.cliente_id, "mensagens")
                         }
-                        title={
-                          hasObs
-                            ? "Ver observacao da recepcao"
-                            : "Sem observacao registrada"
-                        }
+                        title="Abrir atualizacoes, arquivos e ficha do cliente"
                         className={`relative rounded-lg border p-1.5 transition ${
                           hasObs
                             ? "border-[var(--brand-primary)]/50 bg-[var(--brand-soft)] text-[var(--brand-text)] hover:bg-[var(--brand-primary)] hover:text-white"
-                            : "cursor-default border-[var(--border-subtle)] text-[var(--text-muted)] opacity-45"
+                            : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)]"
                         }`}
                       >
                         <IconMessageSquare className="h-4 w-4" />
@@ -411,11 +404,24 @@ export function ComercialTab({
                       </button>
                       <Button
                         type="button"
+                        variant="secondary"
+                        size="sm"
+                        title="Abrir cofre CPF e Senha Gov.br"
+                        onClick={() =>
+                          onOpenClientDrawer(item.cliente_id, "ficha")
+                        }
+                      >
+                        <IconLock className="h-3.5 w-3.5" />
+                        Gov.br
+                      </Button>
+                      <Button
+                        type="button"
                         size="sm"
                         onClick={() => {
                           setFinishTarget(item);
                           setResumo("");
                           setEncaminharMesa("");
+                          setSenhaGovFinish("");
                           const pre =
                             item.beneficio_foco &&
                             item.beneficio_foco !== "avaliar"
@@ -462,15 +468,6 @@ export function ComercialTab({
           ) : (
             <div className="mt-3 divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)]">
               {aguardando.map((item, idx) => {
-                const waitMs =
-                  nowMs + clockOffsetMs - Date.parse(item.chegou_em);
-                const waitMin = waitMs / 60000;
-                const timerTone =
-                  waitMin >= 30
-                    ? "danger"
-                    : waitMin >= 15
-                      ? "warning"
-                      : "neutral";
                 const idade = calculateAgeFromIsoDate(
                   item.cliente_data_nascimento
                 );
@@ -529,29 +526,23 @@ export function ComercialTab({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone={timerTone}>
-                          Espera: {formatDurationMs(waitMs)}
-                        </Badge>
+                        <LiveTimer
+                          sinceIso={item.chegou_em}
+                          clockOffsetMs={clockOffsetMs}
+                          prefix="Espera: "
+                          mode="wait"
+                        />
 
                         <button
                           type="button"
-                          disabled={!hasObs}
                           onClick={() =>
-                            setNoteModal({
-                              title: "Observacao da Recepcao",
-                              subtitle: item.cliente_nome,
-                              content: item.observacao_recepcao ?? "",
-                            })
+                            onOpenClientDrawer(item.cliente_id, "mensagens")
                           }
-                          title={
-                            hasObs
-                              ? "Ver observacao da recepcao"
-                              : "Sem observacao registrada"
-                          }
+                          title="Abrir atualizacoes, arquivos e ficha do cliente"
                           className={`relative rounded-lg border p-1.5 transition ${
                             hasObs
                               ? "border-[var(--brand-primary)]/50 bg-[var(--brand-soft)] text-[var(--brand-text)] hover:bg-[var(--brand-primary)] hover:text-white"
-                              : "cursor-default border-[var(--border-subtle)] text-[var(--text-muted)] opacity-45"
+                              : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)]"
                           }`}
                         >
                           <IconMessageSquare className="h-4 w-4" />
@@ -700,7 +691,6 @@ export function ComercialTab({
                     ? Date.parse(item.iniciou_atendimento_em) -
                       Date.parse(item.chegou_em)
                     : 0;
-                  const hasResumo = Boolean(item.resumo_atendimento?.trim());
 
                   return (
                     <div
@@ -736,24 +726,11 @@ export function ComercialTab({
                         </span>
                         <button
                           type="button"
-                          disabled={!hasResumo}
                           onClick={() =>
-                            setNoteModal({
-                              title: "Resumo do Atendimento",
-                              subtitle: item.cliente_nome,
-                              content: item.resumo_atendimento ?? "",
-                            })
+                            onOpenClientDrawer(item.cliente_id, "mensagens")
                           }
-                          title={
-                            hasResumo
-                              ? "Ver resumo do atendimento"
-                              : "Sem resumo registrado"
-                          }
-                          className={`rounded-lg border p-1.5 transition ${
-                            hasResumo
-                              ? "border-[var(--brand-primary)]/50 bg-[var(--brand-soft)] text-[var(--brand-text)]"
-                              : "cursor-default border-[var(--border-subtle)] opacity-45"
-                          }`}
+                          title="Abrir atualizacoes e ficha do cliente"
+                          className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)]"
                         >
                           <IconMessageSquare className="h-4 w-4" />
                         </button>
@@ -766,43 +743,6 @@ export function ComercialTab({
           ) : null}
         </Card>
       </div>
-
-      {/* Modal de Observacao / Resumo */}
-      {noteModal ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="atend-note-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
-        >
-          <Card className="w-full max-w-md p-5">
-            <div className="flex items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
-              <div>
-                <h3
-                  id="atend-note-title"
-                  className="text-sm font-semibold text-[var(--text-primary)]"
-                >
-                  {noteModal.title}
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {noteModal.subtitle}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNoteModal(null)}
-                aria-label="Fechar"
-                className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"
-              >
-                <IconX className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-3">
-              <RichMessageContent content={noteModal.content} />
-            </div>
-          </Card>
-        </div>
-      ) : null}
 
       {/* Modal Encerrar / Encaminhar */}
       {finishTarget ? (
@@ -882,6 +822,22 @@ export function ComercialTab({
                     <span>Assinatura de Procuracao</span>
                   </label>
                 </div>
+              </div>
+
+              <div>
+                <FieldLabel htmlFor="finish-gov-senha">
+                  Registrar / atualizar Senha Gov.br do cliente (opcional —
+                  requer MFA)
+                </FieldLabel>
+                <Input
+                  id="finish-gov-senha"
+                  type="password"
+                  autoComplete="new-password"
+                  value={senhaGovFinish}
+                  onChange={(e) => setSenhaGovFinish(e.target.value)}
+                  placeholder="Deixe em branco para nao alterar..."
+                  className="mt-1"
+                />
               </div>
 
               <div>
