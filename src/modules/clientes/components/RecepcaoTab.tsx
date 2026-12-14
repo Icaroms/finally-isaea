@@ -41,6 +41,7 @@ interface RecepcaoTabProps {
   atendimentos: AtendimentoDiaDTO[];
   indicadores: IndicadorDTO[];
   clockOffsetMs: number;
+  cpfMap?: Record<string, string>;
   onRefreshAtendimentos: () => Promise<void>;
   onRefreshIndicadores: () => Promise<void>;
   onGoToComercial: () => void;
@@ -51,6 +52,7 @@ export function RecepcaoTab({
   atendimentos,
   indicadores,
   clockOffsetMs,
+  cpfMap,
   onRefreshAtendimentos,
   onRefreshIndicadores,
   onGoToComercial,
@@ -627,8 +629,7 @@ export function RecepcaoTab({
                 Cadastro de Novo Cliente + Entrada na Fila
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                O nome e formatado automaticamente em CAIXA ALTA e o CPF validado
-                com mascara.
+                O CPF e validado automaticamente com mascara.
               </p>
 
               <form
@@ -638,7 +639,7 @@ export function RecepcaoTab({
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="sm:col-span-2">
                     <FieldLabel htmlFor="novo-nome">
-                      Nome completo (CAIXA ALTA) *
+                      Nome completo *
                     </FieldLabel>
                     <Input
                       id="novo-nome"
@@ -1153,7 +1154,10 @@ export function RecepcaoTab({
                           ) : null}
                         </div>
                         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                          {item.cliente_cpf_mascarado}
+                          <span className="font-mono">
+                            {cpfMap?.[item.cliente_id] ??
+                              item.cliente_cpf_mascarado}
+                          </span>
                           {item.cliente_telefone
                             ? ` · ${item.cliente_telefone}`
                             : ""}

@@ -24,6 +24,7 @@ export default function ClientesPage() {
   const [atendentes, setAtendentes] = useState<AtendenteAtivoDTO[]>([]);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [cpfMap, setCpfMap] = useState<Record<string, string>>({});
 
   // Drawer unificado de Dossie do Cliente (acessivel de Recepcao, Atendimento e Base)
   const [drawerState, setDrawerState] = useState<{
@@ -38,6 +39,29 @@ export default function ClientesPage() {
     },
     []
   );
+
+  const loadCpfsFila = useCallback(async (items: AtendimentoDiaDTO[]) => {
+    const ids = Array.from(new Set(items.map((a) => a.cliente_id)));
+    if (ids.length === 0) {
+      setCpfMap({});
+      return;
+    }
+    const res = await fetchJsonSafe<{
+      mfa_verified?: boolean;
+      items?: Record<string, { cpf?: string }>;
+    }>("/api/clientes/carteira/sensiveis", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cliente_ids: ids }),
+    });
+    if (res.ok && res.data?.mfa_verified && res.data.items) {
+      const next: Record<string, string> = {};
+      for (const [id, val] of Object.entries(res.data.items)) {
+        if (val?.cpf) next[id] = val.cpf;
+      }
+      setCpfMap(next);
+    }
+  }, []);
 
   const loadAtendimentos = useCallback(async () => {
     const res = await fetchJsonSafe<{
@@ -54,14 +78,16 @@ export default function ClientesPage() {
     }
 
     setLoadError(null);
-    setAtendimentos(res.data?.atendimentos ?? []);
+    const list = res.data?.atendimentos ?? [];
+    setAtendimentos(list);
+    void loadCpfsFila(list);
     if (res.data?.server_now) {
       const serverTs = Date.parse(res.data.server_now);
       if (!Number.isNaN(serverTs)) {
         setClockOffsetMs(serverTs - Date.now());
       }
     }
-  }, []);
+  }, [loadCpfsFila]);
 
   const loadIndicadores = useCallback(async () => {
     const res = await fetchJsonSafe<{
@@ -91,7 +117,9 @@ export default function ClientesPage() {
     ]).then(([atRes, indRes, atendRes]) => {
       if (!active) return;
       if (atRes.ok) {
-        setAtendimentos(atRes.data?.atendimentos ?? []);
+        const list = atRes.data?.atendimentos ?? [];
+        setAtendimentos(list);
+        void loadCpfsFila(list);
         if (atRes.data?.server_now) {
           const serverTs = Date.parse(atRes.data.server_now);
           if (!Number.isNaN(serverTs)) {
@@ -113,7 +141,7 @@ export default function ClientesPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadCpfsFila]);
 
   // Polling inteligente: pausa quando a aba do navegador esta oculta ou na Base de Clientes
   useEffect(() => {
@@ -207,6 +235,7 @@ export default function ClientesPage() {
             atendimentos={atendimentos}
             indicadores={indicadores}
             clockOffsetMs={clockOffsetMs}
+            cpfMap={cpfMap}
             onRefreshAtendimentos={loadAtendimentos}
             onRefreshIndicadores={loadIndicadores}
             onGoToComercial={() => setActiveTab("comercial")}
@@ -217,6 +246,7 @@ export default function ClientesPage() {
             atendimentos={atendimentos}
             atendentes={atendentes}
             clockOffsetMs={clockOffsetMs}
+            cpfMap={cpfMap}
             onRefresh={loadAtendimentos}
             onOpenClientDrawer={openClientDrawer}
           />

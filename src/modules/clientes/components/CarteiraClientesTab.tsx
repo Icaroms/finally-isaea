@@ -6,8 +6,8 @@ import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_PREVIDENCIARIOS,
   calculateAgeFromIsoDate,
+  formatPhoneInput,
   getBeneficioShortLabel,
-  isCadUnicoDesatualizado,
 } from "@/shared/previdenciario";
 import { Alert, Badge, Button, Card, Input } from "@/shared/ui/primitives";
 import type { CarteiraClienteDTO } from "@/modules/clientes/repository";
@@ -28,6 +28,21 @@ export function CarteiraClientesTab({
   const [q, setQ] = useState("");
   const [appliedQ, setAppliedQ] = useState("");
   const [beneficioFiltro, setBeneficioFiltro] = useState<string>("");
+
+  // Feedback de copia em 1 clique (chave: `${clienteId}:${campo}`)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  async function copyCell(value: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1600);
+    } catch {
+      // Clipboard indisponivel
+    }
+  }
 
   // Dados sensiveis em lote na tabela (somente quando usuario tem MFA aal2)
   const [listMfaVerified, setListMfaVerified] = useState<boolean | null>(null);
@@ -192,36 +207,61 @@ export function CarteiraClientesTab({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-[var(--border-subtle)] text-left text-sm">
+            <table className="w-full min-w-[940px] divide-y divide-[var(--border-subtle)] text-left text-sm">
               <thead className="bg-[var(--surface-muted)] text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                 <tr>
-                  <th className="px-4 py-3">Cliente</th>
-                  <th className="px-4 py-3">CPF</th>
-                  <th className="px-4 py-3">Senha Gov.br</th>
-                  <th className="px-4 py-3">Beneficios</th>
-                  <th className="px-4 py-3">Contato / CadUnico</th>
-                  <th className="px-4 py-3">Indicador</th>
-                  <th className="px-4 py-3 text-right">Dossie</th>
+                  <th className="min-w-[230px] whitespace-nowrap px-4 py-3">
+                    Cliente
+                  </th>
+                  <th className="w-[144px] whitespace-nowrap px-4 py-3">CPF</th>
+                  <th className="w-[144px] whitespace-nowrap px-4 py-3">
+                    Senha Gov.br
+                  </th>
+                  <th className="min-w-[150px] whitespace-nowrap px-4 py-3">
+                    Beneficios
+                  </th>
+                  <th className="min-w-[180px] whitespace-nowrap px-4 py-3">
+                    Contato
+                  </th>
+                  <th className="w-[150px] whitespace-nowrap px-4 py-3">
+                    Indicador
+                  </th>
+                  <th className="w-[108px] whitespace-nowrap px-4 py-3 text-center">
+                    Registros
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
+              <tbody className="divide-y divide-[var(--border-subtle)] [&_td]:align-top">
                 {clientes.map((cl) => {
                   const idade = calculateAgeFromIsoDate(cl.data_nascimento);
-                  const cadAlert = isCadUnicoDesatualizado(
-                    cl.cadunico_status,
-                    cl.cadunico_ultima_atualizacao
-                  );
                   const sens = sensiveisMap[cl.id];
+                  const cpfDisplay = sens?.cpf ?? cl.cpf_mascarado;
+                  const canCopyCpf = Boolean(sens?.cpf);
+                  const nomeKey = `${cl.id}:nome`;
+                  const cpfKey = `${cl.id}:cpf`;
+                  const govKey = `${cl.id}:gov`;
                   return (
                     <tr
                       key={cl.id}
                       className="transition hover:bg-[var(--surface-muted)]/60"
                     >
                       <td className="px-4 py-3">
-                        <p className="font-semibold text-[var(--text-primary)]">
-                          {cl.nome_completo}
-                        </p>
-                        <p className="text-xs text-[var(--text-muted)]">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void copyCell(cl.nome_completo, nomeKey)}
+                            title="Clique para copiar o nome"
+                            className="text-left font-semibold leading-5 text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
+                          >
+                            {cl.nome_completo}
+                          </button>
+                          {copiedKey === nomeKey ? (
+                            <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                              Copiado!
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                           {idade !== null ? `${idade} anos` : "Idade N/I"}
                           {cl.cid_principal
                             ? ` · CID: ${cl.cid_principal}`
@@ -238,38 +278,70 @@ export function CarteiraClientesTab({
                           </div>
                         ) : null}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-[var(--text-primary)]">
-                        {sens?.cpf ?? cl.cpf_mascarado}
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs leading-5 tabular-nums text-[var(--text-primary)]">
+                        {canCopyCpf ? (
+                          <button
+                            type="button"
+                            onClick={() => void copyCell(cpfDisplay, cpfKey)}
+                            title="Clique para copiar o CPF"
+                            className="inline-flex items-center gap-1.5 rounded px-1 -mx-1 transition hover:bg-[var(--surface-muted)] hover:text-[var(--brand-text)]"
+                          >
+                            <span>{cpfDisplay}</span>
+                            {copiedKey === cpfKey ? (
+                              <span className="rounded bg-emerald-500/15 px-1 py-0.5 font-sans text-[10px] font-semibold text-emerald-400">
+                                Copiado!
+                              </span>
+                            ) : null}
+                          </button>
+                        ) : (
+                          cpfDisplay
+                        )}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-[var(--text-secondary)]">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs leading-5 text-[var(--text-secondary)]">
                         {listMfaVerified ? (
                           sens?.pode_ver_senha_gov ? (
-                            sens.senha_gov ?? (
+                            sens.senha_gov ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void copyCell(sens.senha_gov!, govKey)
+                                }
+                                title="Clique para copiar a senha Gov.br"
+                                className="inline-flex items-center gap-1.5 rounded px-1 -mx-1 transition hover:bg-[var(--surface-muted)] hover:text-[var(--brand-text)]"
+                              >
+                                <span>{sens.senha_gov}</span>
+                                {copiedKey === govKey ? (
+                                  <span className="rounded bg-emerald-500/15 px-1 py-0.5 font-sans text-[10px] font-semibold text-emerald-400">
+                                    Copiado!
+                                  </span>
+                                ) : null}
+                              </button>
+                            ) : (
                               <button
                                 type="button"
                                 onClick={() =>
                                   onOpenClientDrawer(cl.id, "ficha")
                                 }
-                                className="font-sans text-[11px] text-[var(--brand-text)] hover:underline"
+                                className="font-sans text-[11px] leading-5 text-[var(--brand-text)] hover:underline"
                               >
                                 + Cadastrar
                               </button>
                             )
                           ) : (
-                            <span className="font-sans text-[11px] text-[var(--text-muted)]">
+                            <span className="font-sans text-[11px] leading-5 text-[var(--text-muted)]">
                               Restrito
                             </span>
                           )
                         ) : cl.possui_senha_gov ? (
                           "••••••••"
                         ) : (
-                          <span className="font-sans text-[11px] text-[var(--text-muted)]">
+                          <span className="font-sans text-[11px] leading-5 text-[var(--text-muted)]">
                             —
                           </span>
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex flex-wrap gap-1">
+                        <div className="flex flex-wrap items-center gap-1">
                           {cl.beneficios.length === 0 ? (
                             <Badge tone="neutral">Nao definido</Badge>
                           ) : (
@@ -281,42 +353,64 @@ export function CarteiraClientesTab({
                           )}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs">
-                        <p className="text-[var(--text-secondary)]">
-                          {cl.telefone ?? "Sem telefone"}{" "}
-                          {cl.telefone ? `(${cl.telefone_tipo})` : ""}
-                        </p>
-                        <div className="mt-1">
-                          {cl.cadunico_status === "nao_possui" ? (
-                            <Badge tone="neutral">Sem CadUnico</Badge>
-                          ) : cl.cadunico_status === "possui_sem_data" ? (
-                            <Badge tone="warning">
-                              CadUnico (data desconhecida)
-                            </Badge>
-                          ) : cl.cadunico_status === "possui" ? (
-                            <Badge tone={cadAlert ? "warning" : "success"}>
-                              CadUnico: {cl.cadunico_ultima_atualizacao}
-                              {cadAlert ? " (>24m)" : ""}
-                            </Badge>
-                          ) : (
-                            <span className="text-[11px] text-[var(--text-muted)]">
-                              CadUnico nao informado
+                      <td className="whitespace-nowrap px-4 py-3 text-xs leading-5 text-[var(--text-secondary)]">
+                        {cl.telefone ? (
+                          <span>
+                            {formatPhoneInput(cl.telefone)}{" "}
+                            <span className="text-[var(--text-muted)]">
+                              ({cl.telefone_tipo})
                             </span>
-                          )}
-                        </div>
+                          </span>
+                        ) : (
+                          <span className="text-[var(--text-muted)]">
+                            Sem telefone
+                          </span>
+                        )}
                       </td>
-                      <td className="px-4 py-3 text-xs text-[var(--text-secondary)]">
+                      <td
+                        className="max-w-[160px] truncate px-4 py-3 text-xs leading-5 text-[var(--text-secondary)]"
+                        title={
+                          cl.indicador_nome ?? cl.indicador_avulso ?? undefined
+                        }
+                      >
                         {cl.indicador_nome ?? cl.indicador_avulso ?? "-"}
                       </td>
-                      <td className="px-4 py-3 text-right">
-                        <Button
+                      <td className="px-4 py-3 text-center">
+                        <button
                           type="button"
-                          size="sm"
-                          variant="secondary"
                           onClick={() => onOpenClientDrawer(cl.id, "mensagens")}
+                          title={`Abrir registros de ${cl.nome_completo} (${cl.total_mensagens} ${
+                            cl.total_mensagens === 1 ? "mensagem" : "mensagens"
+                          })`}
+                          aria-label={`Abrir registros de ${cl.nome_completo}, ${cl.total_mensagens} ${
+                            cl.total_mensagens === 1 ? "mensagem" : "mensagens"
+                          }`}
+                          className="group inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)]/40 hover:bg-[var(--brand-soft)]/50 hover:text-[var(--brand-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]/30"
                         >
-                          Abrir ficha ({cl.total_mensagens} msgs)
-                        </Button>
+                          <svg
+                            viewBox="0 0 20 20"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={1.75}
+                            className="h-4 w-4 shrink-0 text-[var(--text-muted)] transition group-hover:text-[var(--brand-text)]"
+                            aria-hidden="true"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M3.5 5.75A2.25 2.25 0 0 1 5.75 3.5h8.5a2.25 2.25 0 0 1 2.25 2.25v6a2.25 2.25 0 0 1-2.25 2.25H8.6l-3.35 2.6a.5.5 0 0 1-.8-.4V14h-.2A2.25 2.25 0 0 1 3.5 11.75v-6Z"
+                            />
+                          </svg>
+                          <span
+                            className={`inline-flex min-w-[1.25rem] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums leading-none ${
+                              cl.total_mensagens > 0
+                                ? "bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                                : "bg-[var(--surface-muted)] text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {cl.total_mensagens}
+                          </span>
+                        </button>
                       </td>
                     </tr>
                   );

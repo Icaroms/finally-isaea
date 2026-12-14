@@ -36,6 +36,7 @@ interface ComercialTabProps {
   atendimentos: AtendimentoDiaDTO[];
   atendentes: AtendenteAtivoDTO[];
   clockOffsetMs: number;
+  cpfMap?: Record<string, string>;
   onRefresh: () => Promise<void>;
   onOpenClientDrawer: (clienteId: string, tab?: DrawerTab) => void;
 }
@@ -44,6 +45,7 @@ export function ComercialTab({
   atendimentos,
   atendentes,
   clockOffsetMs,
+  cpfMap,
   onRefresh,
   onOpenClientDrawer,
 }: ComercialTabProps) {
@@ -360,7 +362,10 @@ export function ComercialTab({
                         </Badge>
                       </div>
                       <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                        {item.cliente_cpf_mascarado}
+                        <span className="font-mono">
+                          {cpfMap?.[item.cliente_id] ??
+                            item.cliente_cpf_mascarado}
+                        </span>
                         {item.cliente_telefone
                           ? ` · ${item.cliente_telefone}`
                           : ""}
@@ -509,7 +514,10 @@ export function ComercialTab({
                           ) : null}
                         </div>
                         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                          {item.cliente_cpf_mascarado}
+                          <span className="font-mono">
+                            {cpfMap?.[item.cliente_id] ??
+                              item.cliente_cpf_mascarado}
+                          </span>
                           {item.cliente_telefone
                             ? ` · ${item.cliente_telefone}`
                             : ""}

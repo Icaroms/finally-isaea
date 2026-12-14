@@ -121,7 +121,9 @@ export function ClientDossierDrawer({
   } | null>(null);
   const [novaSenhaGov, setNovaSenhaGov] = useState("");
   const [savingSenhaGov, setSavingSenhaGov] = useState(false);
-  const [copiedField, setCopiedField] = useState<"cpf" | "gov" | null>(null);
+  const [copiedField, setCopiedField] = useState<"nome" | "cpf" | "gov" | null>(
+    null
+  );
 
   const [drawerFeedback, setDrawerFeedback] = useState<{
     tone: "success" | "error";
@@ -260,7 +262,7 @@ export function ClientDossierDrawer({
 
   if (!clienteId) return null;
 
-  async function copyToClipboard(text: string, field: "cpf" | "gov") {
+  async function copyToClipboard(text: string, field: "nome" | "cpf" | "gov") {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(field);
@@ -286,7 +288,12 @@ export function ClientDossierDrawer({
     const sha256Hash = await computeFileSha256Hex(file);
     const initRes = await fetchJsonSafe<{
       documento?: { id: string };
-      upload?: { uploadUrl: string; headers?: Record<string, string> };
+      upload?: {
+        signedUrl: string;
+        method: "PUT";
+        uploadMode: "supabase-multipart" | "raw-put";
+        headers?: Record<string, string>;
+      };
       error?: string;
     }>("/api/documentos/upload-init", {
       method: "POST",
@@ -304,19 +311,37 @@ export function ClientDossierDrawer({
     });
 
     const docId = initRes.data?.documento?.id;
-    const uploadUrl = initRes.data?.upload?.uploadUrl;
-    if (!initRes.ok || !docId || !uploadUrl) {
+    const upload = initRes.data?.upload;
+    if (!initRes.ok || !docId || !upload?.signedUrl) {
       return {
         ok: false,
         error: initRes.data?.error ?? "Falha ao iniciar upload do arquivo.",
       };
     }
 
-    const putRes = await fetch(uploadUrl, {
-      method: "PUT",
-      headers: initRes.data?.upload?.headers ?? { "Content-Type": file.type },
-      body: file,
-    });
+    let uploadBody: BodyInit;
+    if (upload.uploadMode === "supabase-multipart") {
+      const formData = new FormData();
+      formData.append("cacheControl", "3600");
+      formData.append("", file);
+      uploadBody = formData;
+    } else {
+      uploadBody = file;
+    }
+
+    let putRes: Response;
+    try {
+      putRes = await fetch(upload.signedUrl, {
+        method: upload.method ?? "PUT",
+        headers: upload.headers,
+        body: uploadBody,
+      });
+    } catch {
+      return {
+        ok: false,
+        error: "Erro de rede ao transferir arquivo para o Storage.",
+      };
+    }
 
     if (!putRes.ok) {
       return { ok: false, error: "Falha ao transferir arquivo para o cofre." };
@@ -627,10 +652,27 @@ export function ClientDossierDrawer({
       <div className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
           <div className="min-w-0">
-            <h3 className="truncate text-base font-semibold text-[var(--text-primary)]">
-              {cliente?.nome_completo ??
-                (loadingCliente ? "Carregando cliente..." : "Dossie do Cliente")}
-            </h3>
+            <div className="flex items-center gap-2">
+              {cliente ? (
+                <button
+                  type="button"
+                  onClick={() => void copyToClipboard(cliente.nome_completo, "nome")}
+                  title="Clique para copiar o nome"
+                  className="truncate text-left text-base font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
+                >
+                  {cliente.nome_completo}
+                </button>
+              ) : (
+                <h3 className="truncate text-base font-semibold text-[var(--text-primary)]">
+                  {loadingCliente ? "Carregando cliente..." : "Registros do Cliente"}
+                </h3>
+              )}
+              {copiedField === "nome" ? (
+                <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                  Copiado!
+                </span>
+              ) : null}
+            </div>
             {cliente ? (
               <>
                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
@@ -713,7 +755,7 @@ export function ClientDossierDrawer({
                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             }`}
           >
-            Ficha & Cofre Gov.br
+            Registros
           </button>
         </div>
 
@@ -1094,7 +1136,7 @@ export function ClientDossierDrawer({
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="sm:col-span-2">
                       <FieldLabel htmlFor="drawer-edit-nome">
-                        Nome completo (CAIXA ALTA)
+                        Nome completo
                       </FieldLabel>
                       <Input
                         id="drawer-edit-nome"
