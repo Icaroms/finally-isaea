@@ -9,6 +9,7 @@ import { ComercialTab } from "@/modules/clientes/components/ComercialTab";
 import { CarteiraClientesTab } from "@/modules/clientes/components/CarteiraClientesTab";
 import type { AtendimentoDiaDTO } from "@/modules/atendimentos/repository";
 import type { IndicadorDTO } from "@/modules/indicadores/repository";
+import type { AtendenteAtivoDTO } from "@/modules/cargos/repository";
 
 type ActiveTab = "recepcao" | "comercial" | "carteira";
 
@@ -16,6 +17,7 @@ export default function ClientesPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("recepcao");
   const [atendimentos, setAtendimentos] = useState<AtendimentoDiaDTO[]>([]);
   const [indicadores, setIndicadores] = useState<IndicadorDTO[]>([]);
+  const [atendentes, setAtendentes] = useState<AtendenteAtivoDTO[]>([]);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -66,7 +68,10 @@ export default function ClientesPage() {
       fetchJsonSafe<{ indicadores?: IndicadorDTO[] }>("/api/indicadores", {
         cache: "no-store",
       }),
-    ]).then(([atRes, indRes]) => {
+      fetchJsonSafe<{ atendentes?: AtendenteAtivoDTO[] }>("/api/atendentes", {
+        cache: "no-store",
+      }),
+    ]).then(([atRes, indRes, atendRes]) => {
       if (!active) return;
       if (atRes.ok) {
         setAtendimentos(atRes.data?.atendimentos ?? []);
@@ -83,6 +88,9 @@ export default function ClientesPage() {
       }
       if (indRes.ok && indRes.data?.indicadores) {
         setIndicadores(indRes.data.indicadores);
+      }
+      if (atendRes.ok && atendRes.data?.atendentes) {
+        setAtendentes(atendRes.data.atendentes);
       }
     });
     return () => {
@@ -153,7 +161,7 @@ export default function ClientesPage() {
                 : "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <span>Comercial (Atendimento)</span>
+            <span>Atendimento</span>
             {aguardandoCount + emAtendimentoCount > 0 ? (
               <Badge tone={activeTab === "comercial" ? "neutral" : "brand"}>
                 {aguardandoCount + emAtendimentoCount}
@@ -195,6 +203,7 @@ export default function ClientesPage() {
         ) : activeTab === "comercial" ? (
           <ComercialTab
             atendimentos={atendimentos}
+            atendentes={atendentes}
             clockOffsetMs={clockOffsetMs}
             nowMs={nowMs}
             onRefresh={loadAtendimentos}

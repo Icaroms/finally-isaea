@@ -8,6 +8,7 @@ export interface ColaboradorRecord {
   email: string;
   papel: PapelColaborador;
   status: "ativo" | "inativo";
+  cargo_funcao_id?: string | null;
   criado_em: string;
   atualizado_em: string;
   criado_por: string | null;
@@ -21,6 +22,7 @@ export interface ColaboradorPublicDTO {
   email: string;
   papel: PapelColaborador;
   status: "ativo" | "inativo";
+  cargo_funcao_id?: string | null;
   criado_em: string;
   atualizado_em: string;
   desativado_em: string | null;
@@ -35,6 +37,7 @@ export function toColaboradorPublicDTO(
     email: record.email,
     papel: record.papel,
     status: record.status,
+    cargo_funcao_id: record.cargo_funcao_id ?? null,
     criado_em: record.criado_em,
     atualizado_em: record.atualizado_em,
     desativado_em: record.desativado_em,
@@ -53,7 +56,7 @@ export interface AuditParams {
 }
 
 const COLABORADOR_COLUMNS =
-  "id, auth_user_id, nome_completo, email, papel, status, criado_em, atualizado_em, criado_por, desativado_em, desativado_por";
+  "id, auth_user_id, nome_completo, email, papel, status, cargo_funcao_id, criado_em, atualizado_em, criado_por, desativado_em, desativado_por";
 
 export async function findColaboradorByAuthUserId(
   supabase: SupabaseClient,

@@ -57,6 +57,16 @@ export const finalizarAtendimentoSchema = z.object({
     .max(12, "Limite maximo de 12 beneficios.")
     .transform((arr) => Array.from(new Set(arr)))
     .optional(),
+  contrato_assinado: z.boolean().nullable().optional(),
+  procuracao_assinada: z.boolean().nullable().optional(),
+});
+
+export const redirecionarAtendimentoSchema = z.object({
+  mesa_destino: z.enum(MESA_VALUES),
+  atendente_alvo_id: z.preprocess(
+    emptyToNull,
+    z.string().uuid("Colaborador alvo invalido.").nullable().optional()
+  ),
 });
 
 export const cancelarAtendimentoSchema = z.object({
@@ -74,4 +84,7 @@ export type FinalizarAtendimentoInput = z.infer<
 >;
 export type CancelarAtendimentoInput = z.infer<
   typeof cancelarAtendimentoSchema
+>;
+export type RedirecionarAtendimentoInput = z.infer<
+  typeof redirecionarAtendimentoSchema
 >;

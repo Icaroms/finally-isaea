@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_PREVIDENCIARIOS,
+  calculateAgeFromIsoDate,
   formatCpfInput,
   formatDurationMs,
   formatPhoneInput,
@@ -20,6 +21,7 @@ import {
   type TelefoneAdicional,
   type TelefoneTipo,
 } from "@/shared/previdenciario";
+import { IconMessageSquare, IconX } from "@/shared/ui/icons";
 import {
   RichMessageContent,
   RichMessageEditor,
@@ -106,15 +108,20 @@ export function RecepcaoTab({
   );
   const [cancelMotivo, setCancelMotivo] = useState("");
   const [canceling, setCanceling] = useState(false);
+  const [noteModalItem, setNoteModalItem] =
+    useState<AtendimentoDiaDTO | null>(null);
 
   useEffect(() => {
-    if (!cancelTarget) return;
+    if (!cancelTarget && !noteModalItem) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setCancelTarget(null);
+      if (e.key === "Escape") {
+        setCancelTarget(null);
+        setNoteModalItem(null);
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cancelTarget]);
+  }, [cancelTarget, noteModalItem]);
 
   const sugestaoIdade = useMemo(
     () => suggestBeneficiosByBirthDate(dataNascimento),
@@ -388,9 +395,9 @@ export function RecepcaoTab({
         </Alert>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Coluna esquerda: Busca rapida + Cadastro */}
-        <div className="space-y-5 lg:col-span-7">
+      <div className="space-y-5">
+        {/* Bloco 1 (Topo): Busca rapida + Cadastro */}
+        <div className="space-y-4">
           <Card className="p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1031,17 +1038,17 @@ export function RecepcaoTab({
           ) : null}
         </div>
 
-        {/* Coluna direita: Fila de espera em tempo real */}
-        <div className="lg:col-span-5">
+        {/* Bloco 2 (Abaixo, largura total): Fila de espera em tempo real */}
+        <div>
           <Card className="p-5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                   Aguardando na Recepcao ({aguardando.length})
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Ordem de chegada (FIFO). Cronometro sincronizado com o
-                  servidor.
+                  Ordem de chegada (FIFO). Clique no icone de balao para ver a
+                  observacao da recepcao.
                 </p>
               </div>
               <Button
@@ -1050,7 +1057,7 @@ export function RecepcaoTab({
                 size="sm"
                 onClick={onGoToComercial}
               >
-                Abrir Comercial
+                Abrir Atendimento
               </Button>
             </div>
 
@@ -1059,7 +1066,7 @@ export function RecepcaoTab({
                 Nenhum cliente aguardando na recepcao no momento.
               </div>
             ) : (
-              <ul className="mt-4 space-y-2.5">
+              <div className="mt-4 divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)]">
                 {aguardando.map((item, idx) => {
                   const waitMs =
                     nowMs + clockOffsetMs - Date.parse(item.chegou_em);
@@ -1070,70 +1077,142 @@ export function RecepcaoTab({
                       : waitMin >= 15
                         ? "warning"
                         : "neutral";
+                  const idade = calculateAgeFromIsoDate(
+                    item.cliente_data_nascimento
+                  );
+                  const hasObs = Boolean(item.observacao_recepcao?.trim());
 
                   return (
-                    <li
+                    <div
                       key={item.id}
-                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-3.5"
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm transition hover:bg-[var(--surface-muted)]/50"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-[var(--text-muted)]">
-                              #{idx + 1}
-                            </span>
-                            <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                              {item.cliente_nome}
-                            </p>
-                          </div>
-                          <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                            {item.cliente_cpf_mascarado} ·{" "}
-                            {getMesaLabel(item.mesa_destino)}
+                      <div className="min-w-[220px] flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-[var(--text-muted)]">
+                            #{idx + 1}
+                          </span>
+                          <p className="font-semibold text-[var(--text-primary)]">
+                            {item.cliente_nome}
                           </p>
+                          {idade !== null ? (
+                            <span className="text-xs text-[var(--text-muted)]">
+                              ({idade} anos)
+                            </span>
+                          ) : null}
                         </div>
+                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                          {item.cliente_cpf_mascarado}
+                          {item.cliente_telefone
+                            ? ` · ${item.cliente_telefone}`
+                            : ""}
+                          {item.cliente_indicador_nome
+                            ? ` · Ind.: ${item.cliente_indicador_nome}`
+                            : ""}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone="neutral">
+                          {getMesaLabel(item.mesa_destino)}
+                        </Badge>
+                        {item.beneficio_foco ||
+                        item.cliente_beneficio_interesse ? (
+                          <Badge tone="brand">
+                            {getBeneficioShortLabel(
+                              item.beneficio_foco ??
+                                item.cliente_beneficio_interesse
+                            )}
+                          </Badge>
+                        ) : null}
                         <Badge tone={timerTone}>
                           Espera: {formatDurationMs(waitMs)}
                         </Badge>
-                      </div>
 
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap gap-1.5">
-                          {item.beneficio_foco ||
-                          item.cliente_beneficio_interesse ? (
-                            <Badge tone="brand">
-                              {getBeneficioShortLabel(
-                                item.beneficio_foco ??
-                                  item.cliente_beneficio_interesse
-                              )}
-                            </Badge>
+                        <button
+                          type="button"
+                          onClick={() => setNoteModalItem(item)}
+                          disabled={!hasObs}
+                          title={
+                            hasObs
+                              ? "Ver observacao da recepcao"
+                              : "Sem observacao registrada"
+                          }
+                          aria-label={
+                            hasObs
+                              ? `Ver observacao de ${item.cliente_nome}`
+                              : `Sem observacao para ${item.cliente_nome}`
+                          }
+                          className={`relative rounded-lg border p-1.5 transition ${
+                            hasObs
+                              ? "border-[var(--brand-primary)]/50 bg-[var(--brand-soft)] text-[var(--brand-text)] hover:bg-[var(--brand-primary)] hover:text-white"
+                              : "cursor-default border-[var(--border-subtle)] text-[var(--text-muted)] opacity-45"
+                          }`}
+                        >
+                          <IconMessageSquare className="h-4 w-4" />
+                          {hasObs ? (
+                            <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
                           ) : null}
-                          {item.observacao_recepcao ? (
-                            <div className="mt-1 w-full rounded-md bg-[var(--surface-card)] px-2.5 py-1.5">
-                              <RichMessageContent
-                                content={item.observacao_recepcao}
-                              />
-                            </div>
-                          ) : null}
-                        </div>
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => {
                             setCancelTarget(item);
                             setCancelMotivo("");
                           }}
-                          className="text-[11px] font-medium text-red-600 hover:underline dark:text-red-400"
+                          className="rounded-lg px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
                         >
-                          Remover da fila
+                          Remover
                         </button>
                       </div>
-                    </li>
+                    </div>
                   );
                 })}
-              </ul>
+              </div>
             )}
           </Card>
         </div>
       </div>
+
+      {/* Modal de Observacao da Recepcao */}
+      {noteModalItem ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="note-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+        >
+          <Card className="w-full max-w-md p-5">
+            <div className="flex items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+              <div>
+                <h3
+                  id="note-dialog-title"
+                  className="text-sm font-semibold text-[var(--text-primary)]"
+                >
+                  Observacao da Recepcao
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {noteModalItem.cliente_nome}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNoteModalItem(null)}
+                aria-label="Fechar observacao"
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"
+              >
+                <IconX className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3">
+              <RichMessageContent
+                content={noteModalItem.observacao_recepcao ?? ""}
+              />
+            </div>
+          </Card>
+        </div>
+      ) : null}
 
       {/* Modal de cancelamento */}
       {cancelTarget ? (

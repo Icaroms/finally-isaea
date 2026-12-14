@@ -433,6 +433,16 @@ export function CarteiraClientesTab({
                             ? ` · CID: ${cl.cid_principal}`
                             : ""}
                         </p>
+                        {cl.contrato_assinado || cl.procuracao_assinada ? (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {cl.contrato_assinado ? (
+                              <Badge tone="success">Contrato assinado</Badge>
+                            ) : null}
+                            {cl.procuracao_assinada ? (
+                              <Badge tone="success">Procuracao assinada</Badge>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
@@ -519,6 +529,26 @@ export function CarteiraClientesTab({
                     ? ` · CID Principal: ${selected.cid_principal}`
                     : ""}
                 </p>
+                {selected.contrato_assinado || selected.procuracao_assinada ? (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {selected.contrato_assinado ? (
+                      <Badge tone="success">
+                        Contrato assinado
+                        {selected.contrato_assinado_em
+                          ? ` (${new Date(selected.contrato_assinado_em).toLocaleDateString("pt-BR")})`
+                          : ""}
+                      </Badge>
+                    ) : null}
+                    {selected.procuracao_assinada ? (
+                      <Badge tone="success">
+                        Procuracao assinada
+                        {selected.procuracao_assinada_em
+                          ? ` (${new Date(selected.procuracao_assinada_em).toLocaleDateString("pt-BR")})`
+                          : ""}
+                      </Badge>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
               <button
                 type="button"
