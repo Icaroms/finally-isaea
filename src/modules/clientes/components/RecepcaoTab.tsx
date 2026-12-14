@@ -94,7 +94,9 @@ export function RecepcaoTab({
   const [showNovoIndicador, setShowNovoIndicador] = useState(false);
   const [cidPrincipal, setCidPrincipal] = useState("");
   const [cidsSecundariosRaw, setCidsSecundariosRaw] = useState("");
-  const [mesaDestino, setMesaDestino] = useState<MesaAtendimento>("consultor");
+  const [mesaDestino, setMesaDestino] = useState<
+    MesaAtendimento | "apenas_registrar"
+  >("consultor");
   const [observacaoRecepcao, setObservacaoRecepcao] = useState("");
   const [submittingNew, setSubmittingNew] = useState(false);
 
@@ -122,6 +124,36 @@ export function RecepcaoTab({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cancelTarget, noteModalItem]);
+
+  useEffect(() => {
+    const term = searchTerm.trim();
+    if (term.length < 2) {
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      setSearching(true);
+      setSearchTouched(true);
+      const qs = new URLSearchParams({ q: term, limit: "10" });
+      void fetchJsonSafe<{
+        clientes?: ClientePublicDTO[];
+        error?: string;
+      }>(`/api/clientes/carteira?${qs.toString()}`, {
+        cache: "no-store",
+      }).then((res) => {
+        if (!active) return;
+        if (res.ok) {
+          setSearchResults(res.data?.clientes ?? []);
+        }
+        setSearching(false);
+      });
+    }, 250);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchTerm]);
 
   const sugestaoIdade = useMemo(
     () => suggestBeneficiosByBirthDate(dataNascimento),
@@ -302,32 +334,39 @@ export function RecepcaoTab({
 
       const created = createRes.data.cliente;
 
-      const filaRes = await fetchJsonSafe<{ error?: string }>(
-        "/api/atendimentos",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            cliente_id: created.id,
-            mesa_destino: mesaDestino,
-            beneficio_foco: (beneficio || null) as BeneficioPrevidenciario | null,
-            observacao_recepcao: observacaoRecepcao.trim() || null,
-          }),
-        }
-      );
-
-      if (!filaRes.ok) {
+      if (mesaDestino === "apenas_registrar") {
         setFeedback({
-          tone: "info",
-          text: `Cliente ${created.nome_completo} cadastrado, mas houve erro ao incluir na fila: ${filaRes.data?.error ?? "tente novamente pela busca"}.`,
+          tone: "success",
+          text: `Cliente ${created.nome_completo} registrado na base de clientes (sem fila de atendimento).`,
         });
-        return;
-      }
+      } else {
+        const filaRes = await fetchJsonSafe<{ error?: string }>(
+          "/api/atendimentos",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              cliente_id: created.id,
+              mesa_destino: mesaDestino,
+              beneficio_foco: (beneficio || null) as BeneficioPrevidenciario | null,
+              observacao_recepcao: observacaoRecepcao.trim() || null,
+            }),
+          }
+        );
 
-      setFeedback({
-        tone: "success",
-        text: `Cliente ${created.nome_completo} cadastrado e enviado para a fila de ${getMesaLabel(mesaDestino)}.`,
-      });
+        if (!filaRes.ok) {
+          setFeedback({
+            tone: "info",
+            text: `Cliente ${created.nome_completo} cadastrado, mas houve erro ao incluir na fila: ${filaRes.data?.error ?? "tente novamente pela busca"}.`,
+          });
+          return;
+        }
+
+        setFeedback({
+          tone: "success",
+          text: `Cliente ${created.nome_completo} cadastrado e enviado para a fila de ${getMesaLabel(mesaDestino)}.`,
+        });
+      }
       setNome("");
       setCpf("");
       setDataNascimento("");
@@ -428,8 +467,15 @@ export function RecepcaoTab({
             >
               <Input
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Digite o nome ou CPF completo (ex: 123.456.789-01)"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setSearchTerm(v);
+                  if (v.trim().length < 2) {
+                    setSearchResults([]);
+                    setSearchTouched(false);
+                  }
+                }}
+                placeholder="Digite o nome ou CPF completo (sugestoes aparecem ao digitar)..."
                 className="flex-1"
               />
               <Button type="submit" variant="secondary" disabled={searching}>
@@ -813,10 +859,17 @@ export function RecepcaoTab({
                       id="novo-mesa"
                       value={mesaDestino}
                       onChange={(e) =>
-                        setMesaDestino(e.target.value as MesaAtendimento)
+                        setMesaDestino(
+                          e.target.value as
+                            | MesaAtendimento
+                            | "apenas_registrar"
+                        )
                       }
                       className="mt-1"
                     >
+                      <option value="apenas_registrar">
+                        Apenas registrar cliente (sem fila)
+                      </option>
                       {MESAS_ATENDIMENTO.map((m) => (
                         <option key={m.value} value={m.value}>
                           {m.label}
@@ -1029,8 +1082,10 @@ export function RecepcaoTab({
                   </Button>
                   <Button type="submit" disabled={submittingNew}>
                     {submittingNew
-                      ? "Cadastrando..."
-                      : "Cadastrar e colocar na fila"}
+                      ? "Salvando..."
+                      : mesaDestino === "apenas_registrar"
+                        ? "Apenas registrar cliente"
+                        : "Cadastrar e colocar na fila"}
                   </Button>
                 </div>
               </form>

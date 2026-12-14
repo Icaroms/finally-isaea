@@ -56,6 +56,7 @@ export interface CarteiraClienteDTO extends ClientePublicDTO {
   contrato_assinado_em: string | null;
   procuracao_assinada: boolean;
   procuracao_assinada_em: string | null;
+  possui_senha_gov?: boolean;
   total_casos: number;
   total_mensagens: number;
 }

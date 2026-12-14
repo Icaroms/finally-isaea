@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_PREVIDENCIARIOS,
@@ -31,10 +32,25 @@ import {
   Input,
   Select,
 } from "@/shared/ui/primitives";
-import { IconX } from "@/shared/ui/icons";
+import { IconLock, IconX } from "@/shared/ui/icons";
 import type { CarteiraClienteDTO } from "@/modules/clientes/repository";
 import type { IndicadorDTO } from "@/modules/indicadores/repository";
 import type { ChatItemDTO } from "@/modules/chat/repository";
+import type { DocumentoOperacionalDTO } from "@/modules/documentos/repository";
+
+async function computeFileSha256Hex(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const hashBuf = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface CarteiraClientesTabProps {
   indicadores: IndicadorDTO[];
@@ -69,16 +85,37 @@ export function CarteiraClientesTab({
 
   // Drawer selecionado
   const [selected, setSelected] = useState<CarteiraClienteDTO | null>(null);
-  const [drawerTab, setDrawerTab] = useState<"mensagens" | "ficha">(
-    "mensagens"
-  );
+  const [drawerTab, setDrawerTab] = useState<
+    "mensagens" | "arquivos" | "ficha"
+  >("mensagens");
 
-  // Mensagens do cliente
+  // Mensagens e anexos do cliente
   const [mensagens, setMensagens] = useState<ChatItemDTO[]>([]);
+  const [documentos, setDocumentos] = useState<DocumentoOperacionalDTO[]>([]);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
+  const [loadingDocs, setLoadingDocs] = useState(false);
   const [novaMensagem, setNovaMensagem] = useState("");
   const [novaTag, setNovaTag] = useState<TagAtendimento>("atendimento");
+  const [anexoArquivo, setAnexoArquivo] = useState<File | null>(null);
   const [enviandoMsg, setEnviandoMsg] = useState(false);
+  const [uploadingStandalone, setUploadingStandalone] = useState(false);
+  const [openingDocId, setOpeningDocId] = useState<string | null>(null);
+  const msgFileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Cofre sensivel (CPF completo + Senha Gov.br com MFA aal2)
+  const [sensivelLoading, setSensivelLoading] = useState(false);
+  const [sensivelMfaRequired, setSensivelMfaRequired] = useState(false);
+  const [sensivelData, setSensivelData] = useState<{
+    cpf: string;
+    possui_senha_gov: boolean;
+    pode_ver_senha_gov: boolean;
+    senha_gov: string | null;
+    vault_unavailable: boolean;
+  } | null>(null);
+  const [novaSenhaGov, setNovaSenhaGov] = useState("");
+  const [savingSenhaGov, setSavingSenhaGov] = useState(false);
+
   const [drawerFeedback, setDrawerFeedback] = useState<{
     tone: "success" | "error";
     text: string;
@@ -185,12 +222,198 @@ export function CarteiraClientesTab({
     }
   }, []);
 
+  const loadDocumentosCliente = useCallback(async (clienteId: string) => {
+    setLoadingDocs(true);
+    try {
+      const res = await fetchJsonSafe<{
+        documentos?: DocumentoOperacionalDTO[];
+        error?: string;
+      }>(`/api/clientes/${clienteId}/documentos`, { cache: "no-store" });
+      if (res.ok && res.data?.documentos) {
+        setDocumentos(res.data.documentos);
+      } else {
+        setDocumentos([]);
+      }
+    } finally {
+      setLoadingDocs(false);
+    }
+  }, []);
+
+  async function uploadClienteFile(
+    clienteId: string,
+    file: File,
+    atualizacaoId: string | null = null
+  ): Promise<{ ok: boolean; error?: string }> {
+    const allowed = ["application/pdf", "image/jpeg", "image/png"];
+    if (!allowed.includes(file.type)) {
+      return { ok: false, error: "Envie apenas arquivos PDF, JPG ou PNG." };
+    }
+    if (file.size <= 0 || file.size > 52_428_800) {
+      return { ok: false, error: "Tamanho maximo permitido: 50 MB." };
+    }
+
+    const sha256Hash = await computeFileSha256Hex(file);
+    const initRes = await fetchJsonSafe<{
+      documento_id?: string;
+      upload_url?: string;
+      error?: string;
+    }>("/api/documentos/upload-init", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        cliente_id: clienteId,
+        caso_id: null,
+        atualizacao_id: atualizacaoId,
+        nome_original: file.name,
+        categoria_documento: "outro",
+        mime_type: file.type,
+        tamanho_bytes: file.size,
+        sha256_hash: sha256Hash,
+      }),
+    });
+
+    if (!initRes.ok || !initRes.data?.documento_id || !initRes.data?.upload_url) {
+      return {
+        ok: false,
+        error: initRes.data?.error ?? "Falha ao iniciar upload do arquivo.",
+      };
+    }
+
+    const putRes = await fetch(initRes.data.upload_url, {
+      method: "PUT",
+      headers: { "Content-Type": file.type },
+      body: file,
+    });
+
+    if (!putRes.ok) {
+      return { ok: false, error: "Falha ao transferir arquivo para o cofre." };
+    }
+
+    const confirmRes = await fetchJsonSafe<{ error?: string }>(
+      `/api/documentos/${initRes.data.documento_id}/confirm`,
+      { method: "POST" }
+    );
+
+    if (!confirmRes.ok) {
+      return {
+        ok: false,
+        error: confirmRes.data?.error ?? "Falha ao validar integridade do arquivo.",
+      };
+    }
+
+    return { ok: true };
+  }
+
+  async function handleOpenDocumento(docId: string) {
+    setOpeningDocId(docId);
+    setDrawerFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{ url?: string; error?: string }>(
+        `/api/documentos/${docId}/acesso`,
+        { cache: "no-store" }
+      );
+      if (!res.ok || !res.data?.url) {
+        setDrawerFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Nao foi possivel abrir o arquivo.",
+        });
+        return;
+      }
+      window.open(res.data.url, "_blank", "noopener,noreferrer");
+    } finally {
+      setOpeningDocId(null);
+    }
+  }
+
+  async function handleRevealSensivel() {
+    if (!selected) return;
+    setSensivelLoading(true);
+    setSensivelMfaRequired(false);
+    setDrawerFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{
+        cpf?: string;
+        possui_senha_gov?: boolean;
+        pode_ver_senha_gov?: boolean;
+        senha_gov?: string | null;
+        vault_unavailable?: boolean;
+        code?: string;
+        error?: string;
+      }>(`/api/clientes/${selected.id}/sensivel`, { cache: "no-store" });
+
+      if (!res.ok) {
+        if (res.data?.code === "MFA_REQUIRED") {
+          setSensivelMfaRequired(true);
+        } else {
+          setDrawerFeedback({
+            tone: "error",
+            text: res.data?.error ?? "Nao foi possivel revelar os dados sensiveis.",
+          });
+        }
+        return;
+      }
+
+      if (res.data?.cpf) {
+        setSensivelData({
+          cpf: res.data.cpf,
+          possui_senha_gov: Boolean(res.data.possui_senha_gov),
+          pode_ver_senha_gov: Boolean(res.data.pode_ver_senha_gov),
+          senha_gov: res.data.senha_gov ?? null,
+          vault_unavailable: Boolean(res.data.vault_unavailable),
+        });
+      }
+    } finally {
+      setSensivelLoading(false);
+    }
+  }
+
+  async function handleSaveSenhaGov(e: FormEvent) {
+    e.preventDefault();
+    if (!selected || !novaSenhaGov.trim()) return;
+    setSavingSenhaGov(true);
+    setDrawerFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{ error?: string; code?: string }>(
+        `/api/clientes/${selected.id}/sensivel`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ senha_gov: novaSenhaGov.trim() }),
+        }
+      );
+
+      if (!res.ok) {
+        if (res.data?.code === "MFA_REQUIRED") {
+          setSensivelMfaRequired(true);
+        }
+        setDrawerFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Nao foi possivel salvar a senha Gov.br.",
+        });
+        return;
+      }
+
+      setNovaSenhaGov("");
+      setDrawerFeedback({
+        tone: "success",
+        text: "Senha Gov.br criptografada e salva no cofre com auditoria.",
+      });
+      await handleRevealSensivel();
+    } finally {
+      setSavingSenhaGov(false);
+    }
+  }
+
   function openClientDrawer(item: CarteiraClienteDTO) {
     setSelected(item);
     setDrawerTab("mensagens");
     setDrawerFeedback(null);
     setNovaMensagem("");
     setNovaTag("atendimento");
+    setAnexoArquivo(null);
+    setSensivelData(null);
+    setSensivelMfaRequired(false);
+    setNovaSenhaGov("");
 
     // Popular ficha editavel
     setEditNome(item.nome_completo);
@@ -221,6 +444,7 @@ export function CarteiraClientesTab({
     setEditObs(item.observacoes_gerais ?? "");
 
     void loadMensagensCliente(item.id);
+    void loadDocumentosCliente(item.id);
   }
 
   async function handleSearchSubmit(e: FormEvent) {
@@ -248,20 +472,44 @@ export function CarteiraClientesTab({
           fixada: false,
         }),
       });
-      if (!res.ok) {
+      if (!res.ok || !res.data?.mensagem) {
         setDrawerFeedback({
           tone: "error",
           text: res.data?.error ?? "Falha ao registrar mensagem.",
         });
         return;
       }
+
+      if (anexoArquivo) {
+        const up = await uploadClienteFile(
+          selected.id,
+          anexoArquivo,
+          res.data.mensagem.id
+        );
+        if (!up.ok) {
+          setDrawerFeedback({
+            tone: "error",
+            text: `Mensagem salva, mas o anexo falhou: ${up.error ?? "erro no upload"}`,
+          });
+        } else {
+          setDrawerFeedback({
+            tone: "success",
+            text: "Mensagem e arquivo anexado registrados com sucesso.",
+          });
+        }
+        setAnexoArquivo(null);
+        if (msgFileInputRef.current) msgFileInputRef.current.value = "";
+        await loadDocumentosCliente(selected.id);
+      } else {
+        setDrawerFeedback({
+          tone: "success",
+          text: "Mensagem registrada no historico do cliente.",
+        });
+      }
+
       setNovaMensagem("");
-      setDrawerFeedback({
-        tone: "success",
-        text: "Mensagem registrada no historico do cliente.",
-      });
       await loadMensagensCliente(selected.id);
-      await loadCarteira(q, beneficioFiltro);
+      await loadCarteira(appliedQ, beneficioFiltro);
     } finally {
       setEnviandoMsg(false);
     }
@@ -560,7 +808,7 @@ export function CarteiraClientesTab({
               </button>
             </div>
 
-            <div className="flex gap-2 border-b border-[var(--border-subtle)] px-5 py-2.5">
+            <div className="flex flex-wrap gap-2 border-b border-[var(--border-subtle)] px-5 py-2.5">
               <button
                 type="button"
                 onClick={() => {
@@ -573,7 +821,21 @@ export function CarteiraClientesTab({
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                Mensagens & Historico ({mensagens.length})
+                Atualizacoes ({mensagens.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerTab("arquivos");
+                  setDrawerFeedback(null);
+                }}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  drawerTab === "arquivos"
+                    ? "bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Arquivos ({documentos.length})
               </button>
               <button
                 type="button"
@@ -587,7 +849,7 @@ export function CarteiraClientesTab({
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                Ficha Completa & CID-10
+                Ficha & Cofre Gov.br
               </button>
             </div>
 
@@ -635,16 +897,52 @@ export function CarteiraClientesTab({
                       placeholder="Ex: Cliente compareceu para pagamento da parcela / acerto financeiro / entrega de laudo..."
                     />
 
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          ref={msgFileInputRef}
+                          type="file"
+                          accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                          onChange={(e) =>
+                            setAnexoArquivo(e.target.files?.[0] ?? null)
+                          }
+                          className="hidden"
+                        />
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => msgFileInputRef.current?.click()}
+                        >
+                          📎 Anexar arquivo
+                        </Button>
+                        {anexoArquivo ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--brand-soft)] px-2 py-1 text-[11px] font-medium text-[var(--brand-text)]">
+                            {anexoArquivo.name}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAnexoArquivo(null);
+                                if (msgFileInputRef.current) {
+                                  msgFileInputRef.current.value = "";
+                                }
+                              }}
+                              className="hover:underline"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ) : null}
+                      </div>
                       <Button type="submit" size="sm" disabled={enviandoMsg}>
                         {enviandoMsg
                           ? "Registrando..."
-                          : "Salvar mensagem"}
+                          : "Salvar atualizacao"}
                       </Button>
                     </div>
                   </form>
 
-                  {/* Baloes de mensagem */}
+                  {/* Baloes de mensagem + anexos vinculados */}
                   {loadingMsgs ? (
                     <p className="text-xs text-[var(--text-muted)]">
                       Carregando historico...
@@ -655,34 +953,268 @@ export function CarteiraClientesTab({
                     </p>
                   ) : (
                     <div className="space-y-3">
-                      {mensagens.map((msg) => (
-                        <div
-                          key={msg.id}
-                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/30 p-3.5"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <Badge tone={getTagTone(msg.tag_atendimento)}>
-                                {getTagAtendimentoLabel(msg.tag_atendimento)}
-                              </Badge>
-                              <span className="text-xs font-semibold text-[var(--text-primary)]">
-                                {msg.autor_nome}
+                      {mensagens.map((msg) => {
+                        const attached = documentos.filter(
+                          (d) => d.atualizacao_id === msg.id
+                        );
+                        return (
+                          <div
+                            key={msg.id}
+                            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/30 p-3.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <Badge tone={getTagTone(msg.tag_atendimento)}>
+                                  {getTagAtendimentoLabel(msg.tag_atendimento)}
+                                </Badge>
+                                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                  {msg.autor_nome}
+                                </span>
+                              </div>
+                              <span className="text-[11px] text-[var(--text-muted)]">
+                                {new Date(msg.criado_em).toLocaleString(
+                                  "pt-BR"
+                                )}
                               </span>
                             </div>
-                            <span className="text-[11px] text-[var(--text-muted)]">
-                              {new Date(msg.criado_em).toLocaleString("pt-BR")}
-                            </span>
+                            <div className="mt-2">
+                              <RichMessageContent content={msg.mensagem} />
+                            </div>
+                            {attached.length > 0 ? (
+                              <div className="mt-2.5 flex flex-wrap gap-2 border-t border-[var(--border-subtle)] pt-2">
+                                {attached.map((doc) => (
+                                  <button
+                                    key={doc.id}
+                                    type="button"
+                                    disabled={openingDocId === doc.id}
+                                    onClick={() =>
+                                      void handleOpenDocumento(doc.id)
+                                    }
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1 text-xs font-medium text-[var(--brand-text)] hover:border-[var(--brand-primary)]"
+                                  >
+                                    <span>📄 {doc.nome_original}</span>
+                                    <span className="text-[10px] text-[var(--text-muted)]">
+                                      ({formatFileSize(doc.tamanho_bytes)})
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
                           </div>
-                          <div className="mt-2">
-                            <RichMessageContent content={msg.mensagem} />
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
+              ) : drawerTab === "arquivos" ? (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-4">
+                    <div>
+                      <p className="text-xs font-semibold text-[var(--text-primary)]">
+                        Pasta Privada do Cliente
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        PDF, JPG ou PNG (ate 50 MB). Armazenamento criptografado
+                        com acesso auditado.
+                      </p>
+                    </div>
+                    <div>
+                      <input
+                        ref={folderFileInputRef}
+                        type="file"
+                        accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f || !selected) return;
+                          setUploadingStandalone(true);
+                          setDrawerFeedback(null);
+                          void uploadClienteFile(selected.id, f, null).then(
+                            async (up) => {
+                              setUploadingStandalone(false);
+                              if (folderFileInputRef.current) {
+                                folderFileInputRef.current.value = "";
+                              }
+                              if (!up.ok) {
+                                setDrawerFeedback({
+                                  tone: "error",
+                                  text: up.error ?? "Falha ao enviar arquivo.",
+                                });
+                              } else {
+                                setDrawerFeedback({
+                                  tone: "success",
+                                  text: `Arquivo "${f.name}" adicionado a pasta do cliente.`,
+                                });
+                                await loadDocumentosCliente(selected.id);
+                              }
+                            }
+                          );
+                        }}
+                        className="hidden"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={uploadingStandalone}
+                        onClick={() => folderFileInputRef.current?.click()}
+                      >
+                        {uploadingStandalone
+                          ? "Enviando..."
+                          : "+ Adicionar arquivo"}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {loadingDocs ? (
+                    <p className="text-xs text-[var(--text-muted)]">
+                      Carregando arquivos...
+                    </p>
+                  ) : documentos.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-[var(--border-subtle)] p-6 text-center text-xs text-[var(--text-muted)]">
+                      Nenhum arquivo anexado na pasta deste cliente.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)]">
+                      {documentos.map((doc) => (
+                        <li
+                          key={doc.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-semibold text-[var(--text-primary)]">
+                              📄 {doc.nome_original}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                              {formatFileSize(doc.tamanho_bytes)} · Enviado por{" "}
+                              {doc.enviado_por_nome} em{" "}
+                              {new Date(doc.criado_em).toLocaleDateString(
+                                "pt-BR"
+                              )}
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={openingDocId === doc.id}
+                            onClick={() => void handleOpenDocumento(doc.id)}
+                          >
+                            {openingDocId === doc.id ? "Abrindo..." : "Abrir"}
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               ) : (
-                <form onSubmit={handleSaveFicha} className="space-y-4">
+                <div className="space-y-6">
+                  {/* Cofre Seguro: CPF Completo + Senha Gov.br (MFA obrigatorio) */}
+                  <div className="space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-muted)]/40 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <IconLock className="h-4 w-4 text-[var(--brand-text)]" />
+                        <div>
+                          <p className="text-xs font-semibold text-[var(--text-primary)]">
+                            Dados Sensiveis (CPF Completo e Senha Gov.br)
+                          </p>
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            Exige MFA verificado (aal2). Todo acesso e gravado
+                            em auditoria.
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={sensivelLoading}
+                        onClick={() => void handleRevealSensivel()}
+                      >
+                        {sensivelLoading
+                          ? "Verificando MFA..."
+                          : sensivelData
+                            ? "Atualizar cofre"
+                            : "Revelar com MFA"}
+                      </Button>
+                    </div>
+
+                    {sensivelMfaRequired ? (
+                      <Alert tone="warning" className="text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            Verificacao MFA (aal2) obrigatoria para visualizar
+                            CPF completo e Senha Gov.br.
+                          </span>
+                          <Link
+                            href="/mfa"
+                            className="font-semibold underline"
+                          >
+                            Verificar MFA agora
+                          </Link>
+                        </div>
+                      </Alert>
+                    ) : null}
+
+                    {sensivelData ? (
+                      <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-3 text-xs">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              CPF Completo
+                            </span>
+                            <p className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)]">
+                              {sensivelData.cpf}
+                            </p>
+                          </div>
+                          <div>
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              Senha Gov.br
+                            </span>
+                            <p className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)]">
+                              {!sensivelData.pode_ver_senha_gov
+                                ? "Restrito (admin/advogado/analista)"
+                                : sensivelData.vault_unavailable
+                                  ? "Cofre nao configurado (CLIENT_VAULT_KEY)"
+                                  : sensivelData.senha_gov ??
+                                    "Nao cadastrada"}
+                            </p>
+                          </div>
+                        </div>
+
+                        {sensivelData.pode_ver_senha_gov ? (
+                          <form
+                            onSubmit={handleSaveSenhaGov}
+                            className="flex flex-wrap items-end gap-2 border-t border-[var(--border-subtle)] pt-3"
+                          >
+                            <div className="min-w-[180px] flex-1">
+                              <FieldLabel htmlFor="nova-senha-gov">
+                                Cadastrar / atualizar senha Gov.br
+                              </FieldLabel>
+                              <Input
+                                id="nova-senha-gov"
+                                type="password"
+                                autoComplete="new-password"
+                                value={novaSenhaGov}
+                                onChange={(e) =>
+                                  setNovaSenhaGov(e.target.value)
+                                }
+                                placeholder="Digite a nova senha Gov.br..."
+                                className="mt-1"
+                              />
+                            </div>
+                            <Button
+                              type="submit"
+                              size="sm"
+                              disabled={savingSenhaGov || !novaSenhaGov.trim()}
+                            >
+                              {savingSenhaGov ? "Salvando..." : "Salvar Gov.br"}
+                            </Button>
+                          </form>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <form onSubmit={handleSaveFicha} className="space-y-4">
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="sm:col-span-2">
                       <FieldLabel htmlFor="edit-nome">
@@ -1025,6 +1557,7 @@ export function CarteiraClientesTab({
                     </Button>
                   </div>
                 </form>
+                </div>
               )}
             </div>
           </div>

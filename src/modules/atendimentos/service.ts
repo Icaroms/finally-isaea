@@ -56,6 +56,11 @@ export async function createAtendimentoRecepcao(
 ): Promise<AtendimentoInsertRow> {
   const actor = await requireActiveColaborador(supabase, meta);
 
+  // Encerra automaticamente pendencias de dias anteriores deste cliente antes do novo check-in
+  await supabase.rpc("encerrar_atendimentos_anteriores_cliente", {
+    p_cliente_id: input.cliente_id,
+  });
+
   const { data, error, code } = await insertAtendimentoRecord(supabase, {
     cliente_id: input.cliente_id,
     mesa_destino: input.mesa_destino,
