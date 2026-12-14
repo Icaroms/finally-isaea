@@ -1,7 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+} from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_PREVIDENCIARIOS,
@@ -83,6 +90,24 @@ export function CarteiraClientesTab({
   const [appliedQ, setAppliedQ] = useState("");
   const [beneficioFiltro, setBeneficioFiltro] = useState<string>("");
 
+  // Dados sensiveis em lote na tabela (somente quando usuario tem MFA aal2)
+  const [listMfaVerified, setListMfaVerified] = useState<boolean | null>(null);
+  const [sensiveisMap, setSensiveisMap] = useState<
+    Record<
+      string,
+      {
+        cpf: string;
+        possui_senha_gov: boolean;
+        pode_ver_senha_gov: boolean;
+        senha_gov: string | null;
+      }
+    >
+  >({});
+
+  // Drag & drop state
+  const [draggingMsgFile, setDraggingMsgFile] = useState(false);
+  const [draggingFolderFile, setDraggingFolderFile] = useState(false);
+
   // Drawer selecionado
   const [selected, setSelected] = useState<CarteiraClienteDTO | null>(null);
   const [drawerTab, setDrawerTab] = useState<
@@ -144,6 +169,33 @@ export function CarteiraClientesTab({
   const [editObs, setEditObs] = useState("");
   const [savingFicha, setSavingFicha] = useState(false);
 
+  const loadSensiveisLote = useCallback(async (ids: string[]) => {
+    if (ids.length === 0) {
+      setSensiveisMap({});
+      return;
+    }
+    const res = await fetchJsonSafe<{
+      mfa_verified?: boolean;
+      items?: Record<
+        string,
+        {
+          cpf: string;
+          possui_senha_gov: boolean;
+          pode_ver_senha_gov: boolean;
+          senha_gov: string | null;
+        }
+      >;
+    }>("/api/clientes/carteira/sensiveis", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cliente_ids: ids }),
+    });
+    if (res.ok && res.data) {
+      setListMfaVerified(Boolean(res.data.mfa_verified));
+      setSensiveisMap(res.data.items ?? {});
+    }
+  }, []);
+
   const loadCarteira = useCallback(
     async (searchValue: string, beneficioValue: string) => {
       setLoading(true);
@@ -162,12 +214,14 @@ export function CarteiraClientesTab({
           setClientes([]);
           return;
         }
-        setClientes(res.data?.clientes ?? []);
+        const list = res.data?.clientes ?? [];
+        setClientes(list);
+        void loadSensiveisLote(list.map((c) => c.id));
       } finally {
         setLoading(false);
       }
     },
-    []
+    [loadSensiveisLote]
   );
 
   useEffect(() => {
@@ -186,7 +240,9 @@ export function CarteiraClientesTab({
           setClientes([]);
         } else {
           setError(null);
-          setClientes(res.data?.clientes ?? []);
+          const list = res.data?.clientes ?? [];
+          setClientes(list);
+          void loadSensiveisLote(list.map((c) => c.id));
         }
         setLoading(false);
       }
@@ -194,7 +250,7 @@ export function CarteiraClientesTab({
     return () => {
       active = false;
     };
-  }, [appliedQ, beneficioFiltro]);
+  }, [appliedQ, beneficioFiltro, loadSensiveisLote]);
 
   useEffect(() => {
     if (!selected) return;
@@ -254,8 +310,8 @@ export function CarteiraClientesTab({
 
     const sha256Hash = await computeFileSha256Hex(file);
     const initRes = await fetchJsonSafe<{
-      documento_id?: string;
-      upload_url?: string;
+      documento?: { id: string };
+      upload?: { uploadUrl: string; headers?: Record<string, string> };
       error?: string;
     }>("/api/documentos/upload-init", {
       method: "POST",
@@ -272,16 +328,18 @@ export function CarteiraClientesTab({
       }),
     });
 
-    if (!initRes.ok || !initRes.data?.documento_id || !initRes.data?.upload_url) {
+    const docId = initRes.data?.documento?.id;
+    const uploadUrl = initRes.data?.upload?.uploadUrl;
+    if (!initRes.ok || !docId || !uploadUrl) {
       return {
         ok: false,
         error: initRes.data?.error ?? "Falha ao iniciar upload do arquivo.",
       };
     }
 
-    const putRes = await fetch(initRes.data.upload_url, {
+    const putRes = await fetch(uploadUrl, {
       method: "PUT",
-      headers: { "Content-Type": file.type },
+      headers: initRes.data?.upload?.headers ?? { "Content-Type": file.type },
       body: file,
     });
 
@@ -290,7 +348,7 @@ export function CarteiraClientesTab({
     }
 
     const confirmRes = await fetchJsonSafe<{ error?: string }>(
-      `/api/documentos/${initRes.data.documento_id}/confirm`,
+      `/api/documentos/${docId}/confirm`,
       { method: "POST" }
     );
 
@@ -308,20 +366,66 @@ export function CarteiraClientesTab({
     setOpeningDocId(docId);
     setDrawerFeedback(null);
     try {
-      const res = await fetchJsonSafe<{ url?: string; error?: string }>(
+      const res = await fetchJsonSafe<{ signedUrl?: string; error?: string }>(
         `/api/documentos/${docId}/acesso`,
-        { cache: "no-store" }
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ finalidade: "visualizacao" }),
+        }
       );
-      if (!res.ok || !res.data?.url) {
+      if (!res.ok || !res.data?.signedUrl) {
         setDrawerFeedback({
           tone: "error",
           text: res.data?.error ?? "Nao foi possivel abrir o arquivo.",
         });
         return;
       }
-      window.open(res.data.url, "_blank", "noopener,noreferrer");
+      window.open(res.data.signedUrl, "_blank", "noopener,noreferrer");
     } finally {
       setOpeningDocId(null);
+    }
+  }
+
+  function handleStandaloneUpload(file: File) {
+    if (!selected) return;
+    setUploadingStandalone(true);
+    setDrawerFeedback(null);
+    void uploadClienteFile(selected.id, file, null).then(async (up) => {
+      setUploadingStandalone(false);
+      if (folderFileInputRef.current) {
+        folderFileInputRef.current.value = "";
+      }
+      if (!up.ok) {
+        setDrawerFeedback({
+          tone: "error",
+          text: up.error ?? "Falha ao enviar arquivo.",
+        });
+      } else {
+        setDrawerFeedback({
+          tone: "success",
+          text: `Arquivo "${file.name}" adicionado a pasta do cliente.`,
+        });
+        await loadDocumentosCliente(selected.id);
+      }
+    });
+  }
+
+  function handleMsgDrop(e: DragEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setDraggingMsgFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      setAnexoArquivo(file);
+    }
+  }
+
+  function handleFolderDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setDraggingFolderFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      handleStandaloneUpload(file);
     }
   }
 
@@ -399,6 +503,7 @@ export function CarteiraClientesTab({
         text: "Senha Gov.br criptografada e salva no cofre com auditoria.",
       });
       await handleRevealSensivel();
+      await loadSensiveisLote(clientes.map((c) => c.id));
     } finally {
       setSavingSenhaGov(false);
     }
@@ -636,6 +741,20 @@ export function CarteiraClientesTab({
         </Alert>
       ) : null}
 
+      {listMfaVerified === false ? (
+        <Alert tone="warning" className="text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              CPF e Senha Gov.br estao ocultos na lista. Ative ou verifique o
+              MFA (aal2) para exibi-los automaticamente.
+            </span>
+            <Link href="/mfa" className="font-semibold underline">
+              Verificar MFA
+            </Link>
+          </div>
+        </Alert>
+      ) : null}
+
       {/* Lista Unica por Cliente */}
       <Card className="overflow-hidden">
         {loading ? (
@@ -652,6 +771,8 @@ export function CarteiraClientesTab({
               <thead className="bg-[var(--surface-muted)] text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                 <tr>
                   <th className="px-4 py-3">Cliente</th>
+                  <th className="px-4 py-3">CPF</th>
+                  <th className="px-4 py-3">Senha Gov.br</th>
                   <th className="px-4 py-3">Beneficios</th>
                   <th className="px-4 py-3">Contato / CadUnico</th>
                   <th className="px-4 py-3">Indicador</th>
@@ -665,6 +786,7 @@ export function CarteiraClientesTab({
                     cl.cadunico_status,
                     cl.cadunico_ultima_atualizacao
                   );
+                  const sens = sensiveisMap[cl.id];
                   return (
                     <tr
                       key={cl.id}
@@ -675,8 +797,7 @@ export function CarteiraClientesTab({
                           {cl.nome_completo}
                         </p>
                         <p className="text-xs text-[var(--text-muted)]">
-                          {cl.cpf_mascarado}
-                          {idade !== null ? ` · ${idade} anos` : ""}
+                          {idade !== null ? `${idade} anos` : "Idade N/I"}
                           {cl.cid_principal
                             ? ` · CID: ${cl.cid_principal}`
                             : ""}
@@ -691,6 +812,30 @@ export function CarteiraClientesTab({
                             ) : null}
                           </div>
                         ) : null}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-[var(--text-primary)]">
+                        {sens?.cpf ?? cl.cpf_mascarado}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-[var(--text-secondary)]">
+                        {listMfaVerified ? (
+                          sens?.pode_ver_senha_gov ? (
+                            sens.senha_gov ?? (
+                              <span className="font-sans text-[11px] text-[var(--text-muted)]">
+                                Nao cadastrada
+                              </span>
+                            )
+                          ) : (
+                            <span className="font-sans text-[11px] text-[var(--text-muted)]">
+                              Restrito
+                            </span>
+                          )
+                        ) : cl.possui_senha_gov ? (
+                          "••••••••"
+                        ) : (
+                          <span className="font-sans text-[11px] text-[var(--text-muted)]">
+                            —
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
@@ -862,10 +1007,20 @@ export function CarteiraClientesTab({
 
               {drawerTab === "mensagens" ? (
                 <div className="space-y-5">
-                  {/* Nova mensagem com Tag */}
+                  {/* Nova mensagem com Tag + Drag & Drop */}
                   <form
                     onSubmit={handleSendMensagem}
-                    className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-4"
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDraggingMsgFile(true);
+                    }}
+                    onDragLeave={() => setDraggingMsgFile(false)}
+                    onDrop={handleMsgDrop}
+                    className={`space-y-3 rounded-xl border p-4 transition ${
+                      draggingMsgFile
+                        ? "border-dashed border-[var(--brand-primary)] bg-[var(--brand-soft)]/50"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-muted)]/40"
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--text-primary)]">
@@ -1008,14 +1163,26 @@ export function CarteiraClientesTab({
                 </div>
               ) : drawerTab === "arquivos" ? (
                 <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-4">
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDraggingFolderFile(true);
+                    }}
+                    onDragLeave={() => setDraggingFolderFile(false)}
+                    onDrop={handleFolderDrop}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-dashed p-5 transition ${
+                      draggingFolderFile
+                        ? "border-[var(--brand-primary)] bg-[var(--brand-soft)]/50"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-muted)]/40"
+                    }`}
+                  >
                     <div>
                       <p className="text-xs font-semibold text-[var(--text-primary)]">
-                        Pasta Privada do Cliente
+                        Pasta Privada do Cliente — Arraste e solte aqui
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)]">
-                        PDF, JPG ou PNG (ate 50 MB). Armazenamento criptografado
-                        com acesso auditado.
+                        Arraste um PDF, JPG ou PNG (ate 50 MB) para esta area ou
+                        clique no botao ao lado.
                       </p>
                     </div>
                     <div>
@@ -1025,29 +1192,7 @@ export function CarteiraClientesTab({
                         accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                         onChange={(e) => {
                           const f = e.target.files?.[0];
-                          if (!f || !selected) return;
-                          setUploadingStandalone(true);
-                          setDrawerFeedback(null);
-                          void uploadClienteFile(selected.id, f, null).then(
-                            async (up) => {
-                              setUploadingStandalone(false);
-                              if (folderFileInputRef.current) {
-                                folderFileInputRef.current.value = "";
-                              }
-                              if (!up.ok) {
-                                setDrawerFeedback({
-                                  tone: "error",
-                                  text: up.error ?? "Falha ao enviar arquivo.",
-                                });
-                              } else {
-                                setDrawerFeedback({
-                                  tone: "success",
-                                  text: `Arquivo "${f.name}" adicionado a pasta do cliente.`,
-                                });
-                                await loadDocumentosCliente(selected.id);
-                              }
-                            }
-                          );
+                          if (f) handleStandaloneUpload(f);
                         }}
                         className="hidden"
                       />
