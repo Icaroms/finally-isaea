@@ -1,6 +1,8 @@
 import { type NextRequest } from "next/server";
 import { z } from "zod";
+import { createSupabaseAdminClient } from "@/infra/supabase/admin";
 import { createSupabaseServerClient } from "@/infra/supabase/server";
+import { findColaboradorById } from "@/modules/colaboradores/repository";
 import { extractRequestMeta, isSameOrigin, jsonNoStore } from "@/shared/http";
 import {
   AppServiceError,
@@ -51,6 +53,8 @@ export async function DELETE(
       );
     }
 
+    const { data: target } = await findColaboradorById(supabase, id);
+
     const { data, error } = await supabase.rpc(
       "excluir_colaborador_historico",
       { p_colaborador_id: id }
@@ -68,10 +72,22 @@ export async function DELETE(
       );
     }
 
+    const mode = (data as string | null) ?? "deleted";
+
+    // Quando removido fisicamente de public.colaboradores, libera tambem o e-mail em auth.users
+    if (mode === "deleted" && target?.auth_user_id) {
+      try {
+        const adminClient = createSupabaseAdminClient();
+        await adminClient.auth.admin.deleteUser(target.auth_user_id);
+      } catch {
+        // Nao bloqueia a resposta se o usuario ja tiver sido removido do Auth
+      }
+    }
+
     return jsonNoStore(
       {
         ok: true,
-        mode: (data as string | null) ?? "deleted",
+        mode,
       },
       200
     );

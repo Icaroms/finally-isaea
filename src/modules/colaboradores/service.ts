@@ -51,16 +51,46 @@ function createDefaultAdminGateway(): AdminGateway {
   const adminClient = createSupabaseAdminClient();
   return {
     async inviteUserByEmail(email, nomeCompleto, redirectTo) {
-      const { data, error } = await adminClient.auth.admin.inviteUserByEmail(
-        email,
-        {
-          data: { nome_completo: nomeCompleto },
-          redirectTo,
+      const firstTry = await adminClient.auth.admin.inviteUserByEmail(email, {
+        data: { nome_completo: nomeCompleto },
+        redirectTo,
+      });
+
+      if (!firstTry.error && firstTry.data.user?.id) {
+        return {
+          authUserId: firstTry.data.user.id,
+          error: null,
+        };
+      }
+
+      // Se existir usuario orfao em auth.users (sem registro em public.colaboradores), limpa e reenvia
+      if (
+        firstTry.error &&
+        /already\s+(been\s+)?registered/i.test(firstTry.error.message)
+      ) {
+        const { data: listed } = await adminClient.auth.admin.listUsers({
+          page: 1,
+          perPage: 1000,
+        });
+        const orphan = listed?.users?.find(
+          (u) => u.email?.toLowerCase() === email.toLowerCase()
+        );
+        if (orphan?.id) {
+          await adminClient.auth.admin.deleteUser(orphan.id);
+          const retry = await adminClient.auth.admin.inviteUserByEmail(email, {
+            data: { nome_completo: nomeCompleto },
+            redirectTo,
+          });
+          return {
+            authUserId: retry.data.user?.id ?? null,
+            error: retry.error?.message ?? null,
+          };
         }
-      );
+      }
+
       return {
-        authUserId: data.user?.id ?? null,
-        error: error?.message ?? null,
+        authUserId: firstTry.data.user?.id ?? null,
+        error: firstTry.error?.message ?? null,
       };
     },
     async deleteUser(authUserId) {
