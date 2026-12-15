@@ -209,7 +209,8 @@ export async function inviteColaborador(
     );
   }
 
-  const redirectTo = `${getPublicSupabaseEnv().appUrl}/auth/callback`;
+  const baseUrl = getPublicSupabaseEnv().appUrl.replace(/\/+$/, "");
+  const redirectTo = `${baseUrl}/auth/callback`;
   const gateway = gatewayFactory();
   const invited = await gateway.inviteUserByEmail(
     input.email,

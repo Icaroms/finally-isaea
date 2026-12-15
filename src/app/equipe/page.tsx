@@ -118,6 +118,11 @@ export default function EquipePage() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [invitePapel, setInvitePapel] = useState<Papel>("analista");
   const [inviting, setInviting] = useState(false);
+  const [lastInvited, setLastInvited] = useState<{
+    nome: string;
+    email: string;
+  } | null>(null);
+  const [copiedWelcome, setCopiedWelcome] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const [offboardTarget, setOffboardTarget] =
@@ -223,6 +228,9 @@ export default function EquipePage() {
       }
 
       const emailSent = res.data?.colaborador?.email ?? inviteEmail;
+      const nomeSent = res.data?.colaborador?.nome_completo ?? inviteNome;
+      setLastInvited({ nome: nomeSent, email: emailSent });
+      setCopiedWelcome(false);
       setInviteNome("");
       setInviteEmail("");
       setInvitePapel("analista");
@@ -512,6 +520,47 @@ export default function EquipePage() {
                 {inviting ? "Enviando..." : "Enviar convite"}
               </Button>
             </form>
+
+            {lastInvited ? (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs">
+                <div>
+                  <p className="font-semibold text-emerald-700 dark:text-emerald-300">
+                    Convite enviado para {lastInvited.nome} ({lastInvited.email})
+                  </p>
+                  <p className="mt-0.5 text-[var(--text-secondary)]">
+                    Envie também as instruções de acesso pelo WhatsApp com o link
+                    oficial do sistema.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const appUrl = window.location.origin;
+                    const msg = [
+                      `Olá, ${lastInvited.nome}!`,
+                      "",
+                      `Seu acesso ao *GestorPrev* (Sistema de Gestão Previdenciária) foi liberado.`,
+                      "",
+                      `1. Abra o e-mail enviado para *${lastInvited.email}* e clique em *"Ativar minha conta no GestorPrev"*.`,
+                      `2. Ative a verificação em 2 etapas (MFA) com Google Authenticator ou similar.`,
+                      `3. Depois, sempre acesse por: ${appUrl}`,
+                      "",
+                      `Qualquer dúvida, fale com a administração.`,
+                    ].join("\n");
+                    void navigator.clipboard.writeText(msg).then(() => {
+                      setCopiedWelcome(true);
+                      setTimeout(() => setCopiedWelcome(false), 2500);
+                    });
+                  }}
+                >
+                  {copiedWelcome
+                    ? "✓ Mensagem copiada!"
+                    : "Copiar mensagem para WhatsApp"}
+                </Button>
+              </div>
+            ) : null}
           </Card>
 
           <Card className="p-5">
