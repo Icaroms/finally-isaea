@@ -108,6 +108,9 @@ export function RecepcaoTab({
   const [cancelTarget, setCancelTarget] = useState<AtendimentoDiaDTO | null>(
     null
   );
+  const [cancelTipo, setCancelTipo] = useState<
+    "engano" | "foi_embora" | "reagendou" | "desistiu" | "outro"
+  >("foi_embora");
   const [cancelMotivo, setCancelMotivo] = useState("");
   const [canceling, setCanceling] = useState(false);
 
@@ -394,6 +397,29 @@ export function RecepcaoTab({
   async function handleConfirmCancel(e: FormEvent) {
     e.preventDefault();
     if (!cancelTarget) return;
+
+    const isEngano = cancelTipo === "engano";
+    const motivoLimpo = cancelMotivo.trim();
+    if (!isEngano && motivoLimpo.length < 3) {
+      setFeedback({
+        tone: "error",
+        text: "Informe o motivo da saida (minimo de 3 caracteres).",
+      });
+      return;
+    }
+
+    const labelByTipo: Record<typeof cancelTipo, string> = {
+      engano: "Colocado por engano na fila",
+      foi_embora: "Cliente foi embora / saiu antes do atendimento",
+      reagendou: "Cliente reagendou / retornara outro dia",
+      desistiu: "Cliente desistiu do atendimento",
+      outro: "Removido da fila",
+    };
+
+    const motivoFinal = isEngano
+      ? labelByTipo.engano
+      : `${labelByTipo[cancelTipo]}: ${motivoLimpo}`;
+
     setCanceling(true);
     setFeedback(null);
     try {
@@ -402,7 +428,7 @@ export function RecepcaoTab({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ motivo: cancelMotivo.trim() }),
+          body: JSON.stringify({ motivo: motivoFinal }),
         }
       );
       if (!res.ok) {
@@ -412,11 +438,29 @@ export function RecepcaoTab({
         });
         return;
       }
+
+      // Quando nao for "por engano", registra o motivo na timeline de registros do cliente
+      if (!isEngano) {
+        await fetchJsonSafe(`/api/clientes/${cancelTarget.cliente_id}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mensagem: `[Recepcao] ${motivoFinal}`,
+            tipo_evento: "atendimento_cliente",
+            tag_atendimento: "geral",
+            fixada: false,
+          }),
+        });
+      }
+
       setCancelTarget(null);
+      setCancelTipo("foi_embora");
       setCancelMotivo("");
       setFeedback({
         tone: "info",
-        text: `Atendimento de ${cancelTarget.cliente_nome} removido da fila.`,
+        text: isEngano
+          ? `${cancelTarget.cliente_nome} removido da fila (sem registro no historico).`
+          : `${cancelTarget.cliente_nome} removido da fila e motivo registrado no historico.`,
       });
       await onRefreshAtendimentos();
     } finally {
@@ -1210,11 +1254,28 @@ export function RecepcaoTab({
                           type="button"
                           onClick={() => {
                             setCancelTarget(item);
+                            setCancelTipo("foi_embora");
                             setCancelMotivo("");
                           }}
-                          className="rounded-lg px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                          title="Remover cliente da fila"
+                          aria-label={`Remover ${item.cliente_nome} da fila`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-600 transition hover:border-red-500/60 hover:bg-red-500/20 dark:text-red-400"
                         >
-                          Remover
+                          <svg
+                            viewBox="0 0 20 20"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={1.75}
+                            className="h-3.5 w-3.5 shrink-0"
+                            aria-hidden="true"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M6.5 6.5l7 7m0-7l-7 7"
+                            />
+                          </svg>
+                          <span>Remover</span>
                         </button>
                       </div>
                     </div>
@@ -1242,24 +1303,54 @@ export function RecepcaoTab({
               Remover cliente da fila
             </h3>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Cliente: <strong>{cancelTarget.cliente_nome}</strong>. O
-              cancelamento ficara registrado na trilha de auditoria.
+              Cliente: <strong>{cancelTarget.cliente_nome}</strong>.
             </p>
             <form onSubmit={handleConfirmCancel} className="mt-4 space-y-3">
               <div>
-                <FieldLabel htmlFor="cancel-motivo">
-                  Motivo do cancelamento *
+                <FieldLabel htmlFor="cancel-tipo">
+                  Situacao da remocao *
                 </FieldLabel>
-                <Input
-                  id="cancel-motivo"
-                  required
-                  minLength={3}
-                  value={cancelMotivo}
-                  onChange={(e) => setCancelMotivo(e.target.value)}
-                  placeholder="Ex: Cliente precisou sair antes do atendimento"
+                <Select
+                  id="cancel-tipo"
+                  value={cancelTipo}
+                  onChange={(e) => {
+                    const next = e.target.value as typeof cancelTipo;
+                    setCancelTipo(next);
+                    if (next === "engano") setCancelMotivo("");
+                  }}
                   className="mt-1"
-                />
+                >
+                  <option value="foi_embora">Foi embora / Saiu</option>
+                  <option value="engano">Colocado por engano (sem registro)</option>
+                  <option value="reagendou">Reagendou / Retornara outro dia</option>
+                  <option value="desistiu">Desistiu do atendimento</option>
+                  <option value="outro">Outro motivo</option>
+                </Select>
               </div>
+
+              {cancelTipo !== "engano" ? (
+                <div>
+                  <FieldLabel htmlFor="cancel-motivo">
+                    Motivo (sera salvo nos Registros do cliente) *
+                  </FieldLabel>
+                  <textarea
+                    id="cancel-motivo"
+                    required
+                    minLength={3}
+                    rows={3}
+                    value={cancelMotivo}
+                    onChange={(e) => setCancelMotivo(e.target.value)}
+                    placeholder="Ex: Cliente precisou sair por causa do horario do onibus e retorna amanha."
+                    className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/20"
+                  />
+                </div>
+              ) : (
+                <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/60 px-3 py-2 text-xs text-[var(--text-muted)]">
+                  O cliente sera apenas removido da fila de hoje, sem criar
+                  nenhum registro na timeline dele.
+                </p>
+              )}
+
               <div className="flex justify-end gap-2">
                 <Button
                   type="button"

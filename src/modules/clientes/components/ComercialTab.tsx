@@ -6,6 +6,7 @@ import {
   BENEFICIOS_CONCRETOS,
   calculateAgeFromIsoDate,
   formatDurationMs,
+  formatPhoneInput,
   getBeneficioShortLabel,
   getMesaLabel,
   MESAS_ATENDIMENTO,
@@ -32,11 +33,19 @@ import type { DrawerTab } from "@/modules/clientes/components/ClientDossierDrawe
 import type { AtendimentoDiaDTO } from "@/modules/atendimentos/repository";
 import type { AtendenteAtivoDTO } from "@/modules/cargos/repository";
 
+export interface ClienteSensivelResumo {
+  cpf: string;
+  possui_senha_gov: boolean;
+  pode_ver_senha_gov: boolean;
+  senha_gov: string | null;
+}
+
 interface ComercialTabProps {
   atendimentos: AtendimentoDiaDTO[];
   atendentes: AtendenteAtivoDTO[];
   clockOffsetMs: number;
-  cpfMap?: Record<string, string>;
+  sensiveisMap?: Record<string, ClienteSensivelResumo>;
+  mfaVerified?: boolean;
   onRefresh: () => Promise<void>;
   onOpenClientDrawer: (clienteId: string, tab?: DrawerTab) => void;
 }
@@ -45,10 +54,24 @@ export function ComercialTab({
   atendimentos,
   atendentes,
   clockOffsetMs,
-  cpfMap,
+  sensiveisMap,
+  mfaVerified = false,
   onRefresh,
   onOpenClientDrawer,
 }: ComercialTabProps) {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  async function copyValue(value: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1600);
+    } catch {
+      // Clipboard indisponivel
+    }
+  }
   const [mesaFiltro, setMesaFiltro] = useState<"todas" | MesaAtendimento>(
     "todas"
   );
@@ -338,17 +361,34 @@ export function ComercialTab({
                   item.cliente_data_nascimento
                 );
                 const hasObs = Boolean(item.observacao_recepcao?.trim());
+                const sens = sensiveisMap?.[item.cliente_id];
+                const cpfDisplay = sens?.cpf ?? item.cliente_cpf_mascarado;
+                const nomeKey = `em:${item.id}:nome`;
+                const cpfKey = `em:${item.id}:cpf`;
+                const govKey = `em:${item.id}:gov`;
 
                 return (
                   <div
                     key={item.id}
                     className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
                   >
-                    <div className="min-w-[240px] flex-1">
+                    <div className="min-w-[260px] flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-semibold text-[var(--text-primary)]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyValue(item.cliente_nome, nomeKey)
+                          }
+                          title="Clique para copiar o nome"
+                          className="text-left font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
+                        >
                           {item.cliente_nome}
-                        </p>
+                        </button>
+                        {copiedKey === nomeKey ? (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                            Copiado!
+                          </span>
+                        ) : null}
                         {idade !== null ? (
                           <span className="text-xs text-[var(--text-muted)]">
                             ({idade} anos)
@@ -360,27 +400,97 @@ export function ComercialTab({
                               item.cliente_beneficio_interesse
                           )}
                         </Badge>
+                        {item.cliente_contrato_assinado ? (
+                          <Badge tone="success">Contrato</Badge>
+                        ) : null}
+                        {item.cliente_procuracao_assinada ? (
+                          <Badge tone="success">Procuracao</Badge>
+                        ) : null}
                       </div>
-                      <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                        <span className="font-mono">
-                          {cpfMap?.[item.cliente_id] ??
-                            item.cliente_cpf_mascarado}
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
+                        <span className="inline-flex items-center gap-1">
+                          <span>CPF:</span>
+                          {sens?.cpf ? (
+                            <button
+                              type="button"
+                              onClick={() => void copyValue(sens.cpf, cpfKey)}
+                              title="Clique para copiar o CPF"
+                              className="font-mono text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
+                            >
+                              {cpfDisplay}
+                            </button>
+                          ) : (
+                            <span className="font-mono text-[var(--text-primary)]">
+                              {cpfDisplay}
+                            </span>
+                          )}
+                          {copiedKey === cpfKey ? (
+                            <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] font-semibold text-emerald-400">
+                              Copiado!
+                            </span>
+                          ) : null}
                         </span>
-                        {item.cliente_telefone
-                          ? ` · ${item.cliente_telefone}`
-                          : ""}
-                        {item.cliente_indicador_nome
-                          ? ` · Ind.: ${item.cliente_indicador_nome}`
-                          : ""}
-                        {" · "}
-                        {getMesaLabel(item.mesa_destino)} · Atendente:{" "}
-                        <strong className="text-[var(--text-primary)]">
-                          {item.atendente_nome ?? "-"}
-                        </strong>
-                        {item.atendente_cargo
-                          ? ` (${item.atendente_cargo})`
-                          : ""}
-                      </p>
+
+                        <span className="inline-flex items-center gap-1">
+                          <span>Gov.br:</span>
+                          {mfaVerified ? (
+                            sens?.pode_ver_senha_gov ? (
+                              sens.senha_gov ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void copyValue(sens.senha_gov!, govKey)
+                                    }
+                                    title="Clique para copiar a senha Gov.br"
+                                    className="font-mono text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
+                                  >
+                                    {sens.senha_gov}
+                                  </button>
+                                  {copiedKey === govKey ? (
+                                    <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] font-semibold text-emerald-400">
+                                      Copiado!
+                                    </span>
+                                  ) : null}
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenClientDrawer(item.cliente_id, "ficha")
+                                  }
+                                  className="text-[var(--brand-text)] hover:underline"
+                                >
+                                  + Cadastrar
+                                </button>
+                              )
+                            ) : (
+                              <span>Restrito</span>
+                            )
+                          ) : (
+                            <span>••••••••</span>
+                          )}
+                        </span>
+
+                        {item.cliente_telefone ? (
+                          <span>
+                            Tel: {formatPhoneInput(item.cliente_telefone)}
+                          </span>
+                        ) : null}
+                        {item.cliente_indicador_nome ? (
+                          <span>Ind.: {item.cliente_indicador_nome}</span>
+                        ) : null}
+                        <span>
+                          {getMesaLabel(item.mesa_destino)} · Atendente:{" "}
+                          <strong className="text-[var(--text-primary)]">
+                            {item.atendente_nome ?? "-"}
+                          </strong>
+                          {item.atendente_cargo
+                            ? ` (${item.atendente_cargo})`
+                            : ""}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -478,18 +588,35 @@ export function ComercialTab({
                 );
                 const hasObs = Boolean(item.observacao_recepcao?.trim());
                 const isRedirectOpen = redirectOpenId === item.id;
+                const sens = sensiveisMap?.[item.cliente_id];
+                const cpfDisplay = sens?.cpf ?? item.cliente_cpf_mascarado;
+                const nomeKey = `ag:${item.id}:nome`;
+                const cpfKey = `ag:${item.id}:cpf`;
+                const govKey = `ag:${item.id}:gov`;
 
                 return (
                   <div key={item.id} className="px-4 py-3">
                     <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-                      <div className="min-w-[240px] flex-1">
+                      <div className="min-w-[260px] flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-bold text-[var(--text-muted)]">
                             #{idx + 1}
                           </span>
-                          <p className="font-semibold text-[var(--text-primary)]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyValue(item.cliente_nome, nomeKey)
+                            }
+                            title="Clique para copiar o nome"
+                            className="text-left font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
+                          >
                             {item.cliente_nome}
-                          </p>
+                          </button>
+                          {copiedKey === nomeKey ? (
+                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                              Copiado!
+                            </span>
+                          ) : null}
                           {idade !== null ? (
                             <span className="text-xs text-[var(--text-muted)]">
                               ({idade} anos)
@@ -504,6 +631,12 @@ export function ComercialTab({
                                 item.cliente_beneficio_interesse
                             )}
                           </Badge>
+                          {item.cliente_contrato_assinado ? (
+                            <Badge tone="success">Contrato</Badge>
+                          ) : null}
+                          {item.cliente_procuracao_assinada ? (
+                            <Badge tone="success">Procuracao</Badge>
+                          ) : null}
                           {item.atendente_alvo_nome ? (
                             <Badge tone="warning">
                               Alvo: {item.atendente_alvo_nome}
@@ -513,24 +646,84 @@ export function ComercialTab({
                             </Badge>
                           ) : null}
                         </div>
-                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                          <span className="font-mono">
-                            {cpfMap?.[item.cliente_id] ??
-                              item.cliente_cpf_mascarado}
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
+                          <span className="inline-flex items-center gap-1">
+                            <span>CPF:</span>
+                            {sens?.cpf ? (
+                              <button
+                                type="button"
+                                onClick={() => void copyValue(sens.cpf, cpfKey)}
+                                title="Clique para copiar o CPF"
+                                className="font-mono text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
+                              >
+                                {cpfDisplay}
+                              </button>
+                            ) : (
+                              <span className="font-mono text-[var(--text-primary)]">
+                                {cpfDisplay}
+                              </span>
+                            )}
+                            {copiedKey === cpfKey ? (
+                              <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] font-semibold text-emerald-400">
+                                Copiado!
+                              </span>
+                            ) : null}
                           </span>
-                          {item.cliente_telefone
-                            ? ` · ${item.cliente_telefone}`
-                            : ""}
-                          {item.cliente_indicador_nome
-                            ? ` · Ind.: ${item.cliente_indicador_nome}`
-                            : ""}
-                          {item.cliente_contrato_assinado
-                            ? " · Contrato OK"
-                            : ""}
-                          {item.cliente_procuracao_assinada
-                            ? " · Procuracao OK"
-                            : ""}
-                        </p>
+
+                          <span className="inline-flex items-center gap-1">
+                            <span>Gov.br:</span>
+                            {mfaVerified ? (
+                              sens?.pode_ver_senha_gov ? (
+                                sens.senha_gov ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void copyValue(sens.senha_gov!, govKey)
+                                      }
+                                      title="Clique para copiar a senha Gov.br"
+                                      className="font-mono text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
+                                    >
+                                      {sens.senha_gov}
+                                    </button>
+                                    {copiedKey === govKey ? (
+                                      <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] font-semibold text-emerald-400">
+                                        Copiado!
+                                      </span>
+                                    ) : null}
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenClientDrawer(
+                                        item.cliente_id,
+                                        "ficha"
+                                      )
+                                    }
+                                    className="text-[var(--brand-text)] hover:underline"
+                                  >
+                                    + Cadastrar
+                                  </button>
+                                )
+                              ) : (
+                                <span>Restrito</span>
+                              )
+                            ) : (
+                              <span>••••••••</span>
+                            )}
+                          </span>
+
+                          {item.cliente_telefone ? (
+                            <span>
+                              Tel: {formatPhoneInput(item.cliente_telefone)}
+                            </span>
+                          ) : null}
+                          {item.cliente_indicador_nome ? (
+                            <span>Ind.: {item.cliente_indicador_nome}</span>
+                          ) : null}
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">

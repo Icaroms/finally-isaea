@@ -24,7 +24,18 @@ export default function ClientesPage() {
   const [atendentes, setAtendentes] = useState<AtendenteAtivoDTO[]>([]);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [cpfMap, setCpfMap] = useState<Record<string, string>>({});
+  const [sensiveisFilaMap, setSensiveisFilaMap] = useState<
+    Record<
+      string,
+      {
+        cpf: string;
+        possui_senha_gov: boolean;
+        pode_ver_senha_gov: boolean;
+        senha_gov: string | null;
+      }
+    >
+  >({});
+  const [filaMfaVerified, setFilaMfaVerified] = useState<boolean>(false);
 
   // Drawer unificado de Dossie do Cliente (acessivel de Recepcao, Atendimento e Base)
   const [drawerState, setDrawerState] = useState<{
@@ -43,23 +54,28 @@ export default function ClientesPage() {
   const loadCpfsFila = useCallback(async (items: AtendimentoDiaDTO[]) => {
     const ids = Array.from(new Set(items.map((a) => a.cliente_id)));
     if (ids.length === 0) {
-      setCpfMap({});
+      setSensiveisFilaMap({});
       return;
     }
     const res = await fetchJsonSafe<{
       mfa_verified?: boolean;
-      items?: Record<string, { cpf?: string }>;
+      items?: Record<
+        string,
+        {
+          cpf: string;
+          possui_senha_gov: boolean;
+          pode_ver_senha_gov: boolean;
+          senha_gov: string | null;
+        }
+      >;
     }>("/api/clientes/carteira/sensiveis", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cliente_ids: ids }),
     });
-    if (res.ok && res.data?.mfa_verified && res.data.items) {
-      const next: Record<string, string> = {};
-      for (const [id, val] of Object.entries(res.data.items)) {
-        if (val?.cpf) next[id] = val.cpf;
-      }
-      setCpfMap(next);
+    if (res.ok && res.data) {
+      setFilaMfaVerified(Boolean(res.data.mfa_verified));
+      setSensiveisFilaMap(res.data.items ?? {});
     }
   }, []);
 
@@ -160,6 +176,11 @@ export default function ClientesPage() {
     (a) => a.status === "em_atendimento"
   ).length;
 
+  const cpfMap: Record<string, string> = {};
+  for (const [id, val] of Object.entries(sensiveisFilaMap)) {
+    if (val?.cpf) cpfMap[id] = val.cpf;
+  }
+
   return (
     <AppShell
       title="Clientes"
@@ -246,7 +267,8 @@ export default function ClientesPage() {
             atendimentos={atendimentos}
             atendentes={atendentes}
             clockOffsetMs={clockOffsetMs}
-            cpfMap={cpfMap}
+            sensiveisMap={sensiveisFilaMap}
+            mfaVerified={filaMfaVerified}
             onRefresh={loadAtendimentos}
             onOpenClientDrawer={openClientDrawer}
           />

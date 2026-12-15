@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_PREVIDENCIARIOS,
-  calculateAgeFromIsoDate,
   formatPhoneInput,
   getBeneficioShortLabel,
 } from "@/shared/previdenciario";
@@ -207,33 +206,35 @@ export function CarteiraClientesTab({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[940px] divide-y divide-[var(--border-subtle)] text-left text-sm">
+            <table className="w-full min-w-[1060px] divide-y divide-[var(--border-subtle)] text-left text-sm">
               <thead className="bg-[var(--surface-muted)] text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                 <tr>
-                  <th className="min-w-[230px] whitespace-nowrap px-4 py-3">
+                  <th className="min-w-[220px] whitespace-nowrap px-4 py-3">
                     Cliente
                   </th>
-                  <th className="w-[144px] whitespace-nowrap px-4 py-3">CPF</th>
-                  <th className="w-[144px] whitespace-nowrap px-4 py-3">
+                  <th className="w-[140px] whitespace-nowrap px-4 py-3">CPF</th>
+                  <th className="w-[136px] whitespace-nowrap px-4 py-3">
                     Senha Gov.br
                   </th>
-                  <th className="min-w-[150px] whitespace-nowrap px-4 py-3">
+                  <th className="min-w-[140px] whitespace-nowrap px-4 py-3">
                     Beneficios
                   </th>
-                  <th className="min-w-[180px] whitespace-nowrap px-4 py-3">
+                  <th className="w-[165px] whitespace-nowrap px-4 py-3">
+                    Assinaturas
+                  </th>
+                  <th className="min-w-[165px] whitespace-nowrap px-4 py-3">
                     Contato
                   </th>
-                  <th className="w-[150px] whitespace-nowrap px-4 py-3">
+                  <th className="w-[130px] whitespace-nowrap px-4 py-3">
                     Indicador
                   </th>
-                  <th className="w-[108px] whitespace-nowrap px-4 py-3 text-center">
+                  <th className="w-[104px] whitespace-nowrap px-4 py-3 text-center">
                     Registros
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)] [&_td]:align-top">
+              <tbody className="divide-y divide-[var(--border-subtle)] [&_td]:align-middle">
                 {clientes.map((cl) => {
-                  const idade = calculateAgeFromIsoDate(cl.data_nascimento);
                   const sens = sensiveisMap[cl.id];
                   const cpfDisplay = sens?.cpf ?? cl.cpf_mascarado;
                   const canCopyCpf = Boolean(sens?.cpf);
@@ -261,21 +262,10 @@ export function CarteiraClientesTab({
                             </span>
                           ) : null}
                         </div>
-                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                          {idade !== null ? `${idade} anos` : "Idade N/I"}
-                          {cl.cid_principal
-                            ? ` · CID: ${cl.cid_principal}`
-                            : ""}
-                        </p>
-                        {cl.contrato_assinado || cl.procuracao_assinada ? (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {cl.contrato_assinado ? (
-                              <Badge tone="success">Contrato assinado</Badge>
-                            ) : null}
-                            {cl.procuracao_assinada ? (
-                              <Badge tone="success">Procuracao assinada</Badge>
-                            ) : null}
-                          </div>
+                        {cl.cid_principal ? (
+                          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                            CID: {cl.cid_principal}
+                          </p>
                         ) : null}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs leading-5 tabular-nums text-[var(--text-primary)]">
@@ -353,6 +343,22 @@ export function CarteiraClientesTab({
                           )}
                         </div>
                       </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {cl.contrato_assinado || cl.procuracao_assinada ? (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {cl.contrato_assinado ? (
+                              <Badge tone="success">Contrato</Badge>
+                            ) : null}
+                            {cl.procuracao_assinada ? (
+                              <Badge tone="success">Procuracao</Badge>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-[var(--text-muted)]">
+                            —
+                          </span>
+                        )}
+                      </td>
                       <td className="whitespace-nowrap px-4 py-3 text-xs leading-5 text-[var(--text-secondary)]">
                         {cl.telefone ? (
                           <span>
@@ -368,7 +374,7 @@ export function CarteiraClientesTab({
                         )}
                       </td>
                       <td
-                        className="max-w-[160px] truncate px-4 py-3 text-xs leading-5 text-[var(--text-secondary)]"
+                        className="max-w-[140px] truncate px-4 py-3 text-xs leading-5 text-[var(--text-secondary)]"
                         title={
                           cl.indicador_nome ?? cl.indicador_avulso ?? undefined
                         }
