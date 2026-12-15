@@ -27,6 +27,7 @@ import {
   Input,
   Select,
 } from "@/shared/ui/primitives";
+import { FloatingToast } from "@/shared/ui/Toast";
 import { RichMessageEditor } from "@/modules/clientes/components/RichMessageBox";
 import { LiveTimer } from "@/modules/clientes/components/LiveTimer";
 import type { DrawerTab } from "@/modules/clientes/components/ClientDossierDrawer";
@@ -263,11 +264,12 @@ export function ComercialTab({
 
   return (
     <div className="space-y-5">
-      {feedback ? (
-        <Alert
-          tone={feedback.tone}
-          role={feedback.tone === "error" ? "alert" : "status"}
-        >
+      <FloatingToast
+        toast={feedback}
+        onDismiss={() => setFeedback(null)}
+      />
+      {feedback && feedback.tone === "error" ? (
+        <Alert tone="error" role="alert">
           {feedback.text}
         </Alert>
       ) : null}
@@ -366,6 +368,10 @@ export function ComercialTab({
                 const nomeKey = `em:${item.id}:nome`;
                 const cpfKey = `em:${item.id}:cpf`;
                 const govKey = `em:${item.id}:gov`;
+                const telKey = `em:${item.id}:tel`;
+                const telFormatted = item.cliente_telefone
+                  ? formatPhoneInput(item.cliente_telefone)
+                  : null;
 
                 return (
                   <div
@@ -484,9 +490,25 @@ export function ComercialTab({
                           )}
                         </span>
 
-                        {item.cliente_telefone ? (
-                          <span>
-                            Tel: {formatPhoneInput(item.cliente_telefone)}
+                        {telFormatted ? (
+                          <span className="relative inline-flex items-center gap-1">
+                            <span>Tel:</span>
+                            <button
+                              type="button"
+                              onClick={() => void copyValue(telFormatted, telKey)}
+                              title="Clique para copiar o telefone"
+                              className="text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
+                            >
+                              {telFormatted}
+                            </button>
+                            {copiedKey === telKey ? (
+                              <span
+                                role="status"
+                                className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                              >
+                                Copiado!
+                              </span>
+                            ) : null}
                           </span>
                         ) : null}
                         {item.cliente_indicador_nome ? (
@@ -604,6 +626,10 @@ export function ComercialTab({
                 const nomeKey = `ag:${item.id}:nome`;
                 const cpfKey = `ag:${item.id}:cpf`;
                 const govKey = `ag:${item.id}:gov`;
+                const telKey = `ag:${item.id}:tel`;
+                const telFormatted = item.cliente_telefone
+                  ? formatPhoneInput(item.cliente_telefone)
+                  : null;
 
                 return (
                   <div key={item.id} className="px-4 py-3">
@@ -737,9 +763,27 @@ export function ComercialTab({
                             )}
                           </span>
 
-                          {item.cliente_telefone ? (
-                            <span>
-                              Tel: {formatPhoneInput(item.cliente_telefone)}
+                          {telFormatted ? (
+                            <span className="relative inline-flex items-center gap-1">
+                              <span>Tel:</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void copyValue(telFormatted, telKey)
+                                }
+                                title="Clique para copiar o telefone"
+                                className="text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
+                              >
+                                {telFormatted}
+                              </button>
+                              {copiedKey === telKey ? (
+                                <span
+                                  role="status"
+                                  className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                                >
+                                  Copiado!
+                                </span>
+                              ) : null}
                             </span>
                           ) : null}
                           {item.cliente_indicador_nome ? (

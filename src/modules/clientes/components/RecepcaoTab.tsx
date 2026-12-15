@@ -33,6 +33,7 @@ import {
   Input,
   Select,
 } from "@/shared/ui/primitives";
+import { FloatingToast } from "@/shared/ui/Toast";
 import type { AtendimentoDiaDTO } from "@/modules/atendimentos/repository";
 import type { IndicadorDTO } from "@/modules/indicadores/repository";
 import type { ClientePublicDTO } from "@/modules/clientes/repository";
@@ -470,11 +471,12 @@ export function RecepcaoTab({
 
   return (
     <div className="space-y-6">
-      {feedback ? (
-        <Alert
-          tone={feedback.tone}
-          role={feedback.tone === "error" ? "alert" : "status"}
-        >
+      <FloatingToast
+        toast={feedback}
+        onDismiss={() => setFeedback(null)}
+      />
+      {feedback && feedback.tone === "error" ? (
+        <Alert tone="error" role="alert">
           {feedback.text}
         </Alert>
       ) : null}

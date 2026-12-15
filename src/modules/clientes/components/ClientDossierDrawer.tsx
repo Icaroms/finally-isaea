@@ -32,10 +32,12 @@ import {
   Select,
 } from "@/shared/ui/primitives";
 import { IconLock, IconX } from "@/shared/ui/icons";
+import { FloatingToast } from "@/shared/ui/Toast";
 import {
   RichMessageContent,
   RichMessageEditor,
 } from "@/modules/clientes/components/RichMessageBox";
+import { DocumentSplitViewer } from "@/modules/documentos/components/DocumentSplitViewer";
 import type { CarteiraClienteDTO } from "@/modules/clientes/repository";
 import type { IndicadorDTO } from "@/modules/indicadores/repository";
 import type { ChatItemDTO } from "@/modules/chat/repository";
@@ -103,7 +105,9 @@ export function ClientDossierDrawer({
   const [anexoArquivo, setAnexoArquivo] = useState<File | null>(null);
   const [enviandoMsg, setEnviandoMsg] = useState(false);
   const [uploadingStandalone, setUploadingStandalone] = useState(false);
-  const [openingDocId, setOpeningDocId] = useState<string | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<DocumentoOperacionalDTO | null>(
+    null
+  );
   const [draggingMsgFile, setDraggingMsgFile] = useState(false);
   const [draggingFolderFile, setDraggingFolderFile] = useState(false);
   const msgFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -227,6 +231,7 @@ export function ClientDossierDrawer({
       if (!active) return;
       setDrawerTab(initialTab);
       setDrawerFeedback(null);
+      setPreviewDoc(null);
       setNovaMensagem("");
       setAnexoArquivo(null);
       setSensivelData(null);
@@ -363,29 +368,9 @@ export function ClientDossierDrawer({
     return { ok: true };
   }
 
-  async function handleOpenDocumento(docId: string) {
-    setOpeningDocId(docId);
+  function handleOpenDocumento(doc: DocumentoOperacionalDTO) {
     setDrawerFeedback(null);
-    try {
-      const res = await fetchJsonSafe<{ signedUrl?: string; error?: string }>(
-        `/api/documentos/${docId}/acesso`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ finalidade: "visualizacao" }),
-        }
-      );
-      if (!res.ok || !res.data?.signedUrl) {
-        setDrawerFeedback({
-          tone: "error",
-          text: res.data?.error ?? "Nao foi possivel abrir o arquivo.",
-        });
-        return;
-      }
-      window.open(res.data.signedUrl, "_blank", "noopener,noreferrer");
-    } finally {
-      setOpeningDocId(null);
-    }
+    setPreviewDoc(doc);
   }
 
   function handleStandaloneUpload(file: File) {
@@ -696,7 +681,7 @@ export function ClientDossierDrawer({
                     ) : null}
                     {cliente.procuracao_assinada ? (
                       <Badge tone="success">
-                        Procuracao assinada
+                        Procuração assinada
                         {cliente.procuracao_assinada_em
                           ? ` (${new Date(cliente.procuracao_assinada_em).toLocaleDateString("pt-BR")})`
                           : ""}
@@ -730,7 +715,7 @@ export function ClientDossierDrawer({
                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             }`}
           >
-            Atualizacoes ({mensagens.length})
+            Atualizações ({mensagens.length})
           </button>
           <button
             type="button"
@@ -899,8 +884,7 @@ export function ClientDossierDrawer({
                               <button
                                 key={doc.id}
                                 type="button"
-                                disabled={openingDocId === doc.id}
-                                onClick={() => void handleOpenDocumento(doc.id)}
+                                onClick={() => handleOpenDocumento(doc)}
                                 className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1 text-xs font-medium text-[var(--brand-text)] hover:border-[var(--brand-primary)]"
                               >
                                 <span>📄 {doc.nome_original}</span>
@@ -994,10 +978,9 @@ export function ClientDossierDrawer({
                         type="button"
                         size="sm"
                         variant="secondary"
-                        disabled={openingDocId === doc.id}
-                        onClick={() => void handleOpenDocumento(doc.id)}
+                        onClick={() => handleOpenDocumento(doc)}
                       >
-                        {openingDocId === doc.id ? "Abrindo..." : "Abrir"}
+                        Visualizar
                       </Button>
                     </li>
                   ))}
@@ -1461,7 +1444,7 @@ export function ClientDossierDrawer({
 
                   <div>
                     <FieldLabel htmlFor="drawer-edit-obs">
-                      Observacoes gerais
+                      Observações gerais
                     </FieldLabel>
                     <textarea
                       id="drawer-edit-obs"
@@ -1474,7 +1457,7 @@ export function ClientDossierDrawer({
 
                   <div className="flex justify-end">
                     <Button type="submit" disabled={savingFicha}>
-                      {savingFicha ? "Salvando..." : "Salvar alteracoes"}
+                      {savingFicha ? "Salvando..." : "Salvar alterações"}
                     </Button>
                   </div>
                 </form>
@@ -1483,6 +1466,28 @@ export function ClientDossierDrawer({
           )}
         </div>
       </div>
+
+      {previewDoc ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Visualizar ${previewDoc.nome_original}`}
+          className="fixed inset-0 z-[55] flex items-center justify-center bg-slate-950/75 p-4"
+        >
+          <div className="h-[88vh] w-full max-w-4xl overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-card)] shadow-2xl">
+            <DocumentSplitViewer
+              documento={previewDoc}
+              onClose={() => setPreviewDoc(null)}
+              onError={(msg) => setDrawerFeedback({ tone: "error", text: msg })}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      <FloatingToast
+        toast={drawerFeedback}
+        onDismiss={() => setDrawerFeedback(null)}
+      />
     </div>
   );
 }

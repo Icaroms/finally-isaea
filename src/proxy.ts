@@ -94,6 +94,14 @@ export async function proxy(request: NextRequest) {
     );
   }
 
+  if (pathname === "/login" && user) {
+    const redirectUrl = new URL("/clientes", request.url);
+    return applySecurityHeaders(
+      NextResponse.redirect(redirectUrl),
+      supabaseOrigin
+    );
+  }
+
   return applySecurityHeaders(response, supabaseOrigin);
 }
 

@@ -184,7 +184,7 @@ export default function ClientesPage() {
   return (
     <AppShell
       title="Clientes"
-      subtitle="Recepcao, fila de atendimento em tempo real e carteira previdenciaria"
+      subtitle="Recepção, fila de atendimento em tempo real e carteira previdenciária"
     >
       <div className="space-y-5">
         <div
@@ -203,7 +203,7 @@ export default function ClientesPage() {
                 : "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <span>Recepcao</span>
+            <span>Recepção</span>
             {aguardandoCount > 0 ? (
               <Badge tone={activeTab === "recepcao" ? "neutral" : "warning"}>
                 {aguardandoCount}
