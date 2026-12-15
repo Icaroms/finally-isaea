@@ -131,6 +131,7 @@ export default function EquipePage() {
   const [offboardError, setOffboardError] = useState<string | null>(null);
   const [offboarding, setOffboarding] = useState(false);
   const [deletingHistId, setDeletingHistId] = useState<string | null>(null);
+  const [resendingId, setResendingId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"ativo" | "inativo">(
     "ativo"
   );
@@ -384,6 +385,39 @@ export default function EquipePage() {
       setOffboardError("Erro de comunicacao ao desligar colaborador.");
     } finally {
       setOffboarding(false);
+    }
+  }
+
+  async function handleResendInvite(item: ColaboradorItem) {
+    setResendingId(item.id);
+    setFeedback(null);
+    try {
+      const res = await fetchJsonSafe<
+        ApiErrorPayload & {
+          ok?: boolean;
+          email?: string;
+          nome_completo?: string;
+        }
+      >(`/api/colaboradores/${item.id}/resend-invite`, {
+        method: "POST",
+      });
+
+      if (!res.ok) {
+        setFeedback({
+          tone: res.status === 409 ? "warning" : "error",
+          text: formatApiError("Nao foi possivel reenviar o convite.", res.data),
+        });
+        return;
+      }
+
+      setLastInvited({ nome: item.nome_completo, email: item.email });
+      setCopiedWelcome(false);
+      setFeedback({
+        tone: "info",
+        text: `Novo link de convite enviado para ${item.email}.`,
+      });
+    } finally {
+      setResendingId(null);
     }
   }
 
@@ -712,17 +746,30 @@ export default function EquipePage() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         {item.status === "ativo" ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOffboardTarget(item);
-                              setOffboardMotivo("");
-                              setOffboardError(null);
-                            }}
-                            className="rounded-lg border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 transition hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/50"
-                          >
-                            Desligar
-                          </button>
+                          <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={resendingId === item.id}
+                              onClick={() => void handleResendInvite(item)}
+                              title="Reenviar e-mail de convite com novo link de ativação"
+                              className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-card)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)] disabled:opacity-50"
+                            >
+                              {resendingId === item.id
+                                ? "Reenviando..."
+                                : "Reenviar convite"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOffboardTarget(item);
+                                setOffboardMotivo("");
+                                setOffboardError(null);
+                              }}
+                              className="rounded-lg border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 transition hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/50"
+                            >
+                              Desligar
+                            </button>
+                          </div>
                         ) : (
                           <div className="inline-flex items-center gap-2">
                             <span className="text-xs text-[var(--text-muted)]">
