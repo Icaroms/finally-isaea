@@ -374,21 +374,26 @@ export function ComercialTab({
                   >
                     <div className="min-w-[260px] flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void copyValue(item.cliente_nome, nomeKey)
-                          }
-                          title="Clique para copiar o nome"
-                          className="text-left font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
-                        >
-                          {item.cliente_nome}
-                        </button>
-                        {copiedKey === nomeKey ? (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
-                            Copiado!
-                          </span>
-                        ) : null}
+                        <span className="relative inline-block">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyValue(item.cliente_nome, nomeKey)
+                            }
+                            title="Clique para copiar o nome"
+                            className="text-left font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
+                          >
+                            {item.cliente_nome}
+                          </button>
+                          {copiedKey === nomeKey ? (
+                            <span
+                              role="status"
+                              className="pointer-events-none absolute -top-7 left-0 z-30 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                            >
+                              Copiado!
+                            </span>
+                          ) : null}
+                        </span>
                         {idade !== null ? (
                           <span className="text-xs text-[var(--text-muted)]">
                             ({idade} anos)
@@ -409,7 +414,7 @@ export function ComercialTab({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
-                        <span className="inline-flex items-center gap-1">
+                        <span className="relative inline-flex items-center gap-1">
                           <span>CPF:</span>
                           {sens?.cpf ? (
                             <button
@@ -426,13 +431,16 @@ export function ComercialTab({
                             </span>
                           )}
                           {copiedKey === cpfKey ? (
-                            <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] font-semibold text-emerald-400">
+                            <span
+                              role="status"
+                              className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                            >
                               Copiado!
                             </span>
                           ) : null}
                         </span>
 
-                        <span className="inline-flex items-center gap-1">
+                        <span className="relative inline-flex items-center gap-1">
                           <span>Gov.br:</span>
                           {mfaVerified ? (
                             sens?.pode_ver_senha_gov ? (
@@ -449,7 +457,10 @@ export function ComercialTab({
                                     {sens.senha_gov}
                                   </button>
                                   {copiedKey === govKey ? (
-                                    <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] font-semibold text-emerald-400">
+                                    <span
+                                      role="status"
+                                      className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                                    >
                                       Copiado!
                                     </span>
                                   ) : null}
@@ -602,21 +613,26 @@ export function ComercialTab({
                           <span className="text-xs font-bold text-[var(--text-muted)]">
                             #{idx + 1}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void copyValue(item.cliente_nome, nomeKey)
-                            }
-                            title="Clique para copiar o nome"
-                            className="text-left font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
-                          >
-                            {item.cliente_nome}
-                          </button>
-                          {copiedKey === nomeKey ? (
-                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
-                              Copiado!
-                            </span>
-                          ) : null}
+                          <span className="relative inline-block">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyValue(item.cliente_nome, nomeKey)
+                              }
+                              title="Clique para copiar o nome"
+                              className="text-left font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
+                            >
+                              {item.cliente_nome}
+                            </button>
+                            {copiedKey === nomeKey ? (
+                              <span
+                                role="status"
+                                className="pointer-events-none absolute -top-7 left-0 z-30 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                              >
+                                Copiado!
+                              </span>
+                            ) : null}
+                          </span>
                           {idade !== null ? (
                             <span className="text-xs text-[var(--text-muted)]">
                               ({idade} anos)
@@ -648,7 +664,7 @@ export function ComercialTab({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
-                          <span className="inline-flex items-center gap-1">
+                          <span className="relative inline-flex items-center gap-1">
                             <span>CPF:</span>
                             {sens?.cpf ? (
                               <button
@@ -665,13 +681,16 @@ export function ComercialTab({
                               </span>
                             )}
                             {copiedKey === cpfKey ? (
-                              <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] font-semibold text-emerald-400">
+                              <span
+                                role="status"
+                                className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                              >
                                 Copiado!
                               </span>
                             ) : null}
                           </span>
 
-                          <span className="inline-flex items-center gap-1">
+                          <span className="relative inline-flex items-center gap-1">
                             <span>Gov.br:</span>
                             {mfaVerified ? (
                               sens?.pode_ver_senha_gov ? (
@@ -688,7 +707,10 @@ export function ComercialTab({
                                       {sens.senha_gov}
                                     </button>
                                     {copiedKey === govKey ? (
-                                      <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] font-semibold text-emerald-400">
+                                      <span
+                                        role="status"
+                                        className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                                      >
                                         Copiado!
                                       </span>
                                     ) : null}

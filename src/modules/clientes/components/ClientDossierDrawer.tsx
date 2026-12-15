@@ -652,13 +652,13 @@ export function ClientDossierDrawer({
       <div className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="relative inline-block max-w-full">
               {cliente ? (
                 <button
                   type="button"
                   onClick={() => void copyToClipboard(cliente.nome_completo, "nome")}
                   title="Clique para copiar o nome"
-                  className="truncate text-left text-base font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
+                  className="max-w-full truncate text-left text-base font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
                 >
                   {cliente.nome_completo}
                 </button>
@@ -668,7 +668,10 @@ export function ClientDossierDrawer({
                 </h3>
               )}
               {copiedField === "nome" ? (
-                <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                <span
+                  role="status"
+                  className="pointer-events-none absolute -top-6 left-0 z-30 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                >
                   Copiado!
                 </span>
               ) : null}

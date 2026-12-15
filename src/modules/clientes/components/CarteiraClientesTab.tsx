@@ -247,7 +247,7 @@ export function CarteiraClientesTab({
                       className="transition hover:bg-[var(--surface-muted)]/60"
                     >
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
+                        <div className="relative inline-block">
                           <button
                             type="button"
                             onClick={() => void copyCell(cl.nome_completo, nomeKey)}
@@ -257,7 +257,10 @@ export function CarteiraClientesTab({
                             {cl.nome_completo}
                           </button>
                           {copiedKey === nomeKey ? (
-                            <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                            <span
+                              role="status"
+                              className="pointer-events-none absolute -top-7 left-0 z-30 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                            >
                               Copiado!
                             </span>
                           ) : null}
@@ -270,19 +273,24 @@ export function CarteiraClientesTab({
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs leading-5 tabular-nums text-[var(--text-primary)]">
                         {canCopyCpf ? (
-                          <button
-                            type="button"
-                            onClick={() => void copyCell(cpfDisplay, cpfKey)}
-                            title="Clique para copiar o CPF"
-                            className="inline-flex items-center gap-1.5 rounded px-1 -mx-1 transition hover:bg-[var(--surface-muted)] hover:text-[var(--brand-text)]"
-                          >
-                            <span>{cpfDisplay}</span>
+                          <span className="relative inline-block">
+                            <button
+                              type="button"
+                              onClick={() => void copyCell(cpfDisplay, cpfKey)}
+                              title="Clique para copiar o CPF"
+                              className="rounded px-1 -mx-1 transition hover:bg-[var(--surface-muted)] hover:text-[var(--brand-text)]"
+                            >
+                              {cpfDisplay}
+                            </button>
                             {copiedKey === cpfKey ? (
-                              <span className="rounded bg-emerald-500/15 px-1 py-0.5 font-sans text-[10px] font-semibold text-emerald-400">
+                              <span
+                                role="status"
+                                className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 font-sans text-[10px] font-semibold text-white shadow-md"
+                              >
                                 Copiado!
                               </span>
                             ) : null}
-                          </button>
+                          </span>
                         ) : (
                           cpfDisplay
                         )}
@@ -291,21 +299,26 @@ export function CarteiraClientesTab({
                         {listMfaVerified ? (
                           sens?.pode_ver_senha_gov ? (
                             sens.senha_gov ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void copyCell(sens.senha_gov!, govKey)
-                                }
-                                title="Clique para copiar a senha Gov.br"
-                                className="inline-flex items-center gap-1.5 rounded px-1 -mx-1 transition hover:bg-[var(--surface-muted)] hover:text-[var(--brand-text)]"
-                              >
-                                <span>{sens.senha_gov}</span>
+                              <span className="relative inline-block">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void copyCell(sens.senha_gov!, govKey)
+                                  }
+                                  title="Clique para copiar a senha Gov.br"
+                                  className="rounded px-1 -mx-1 transition hover:bg-[var(--surface-muted)] hover:text-[var(--brand-text)]"
+                                >
+                                  {sens.senha_gov}
+                                </button>
                                 {copiedKey === govKey ? (
-                                  <span className="rounded bg-emerald-500/15 px-1 py-0.5 font-sans text-[10px] font-semibold text-emerald-400">
+                                  <span
+                                    role="status"
+                                    className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 font-sans text-[10px] font-semibold text-white shadow-md"
+                                  >
                                     Copiado!
                                   </span>
                                 ) : null}
-                              </button>
+                              </span>
                             ) : (
                               <button
                                 type="button"
