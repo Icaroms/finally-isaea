@@ -27,6 +27,7 @@ import {
   Input,
   Select,
 } from "@/shared/ui/primitives";
+import { FloatingToast } from "@/shared/ui/Toast";
 import { RichMessageEditor } from "@/modules/clientes/components/RichMessageBox";
 import { LiveTimer } from "@/modules/clientes/components/LiveTimer";
 import type { DrawerTab } from "@/modules/clientes/components/ClientDossierDrawer";
@@ -263,11 +264,12 @@ export function ComercialTab({
 
   return (
     <div className="space-y-5">
-      {feedback ? (
-        <Alert
-          tone={feedback.tone}
-          role={feedback.tone === "error" ? "alert" : "status"}
-        >
+      <FloatingToast
+        toast={feedback}
+        onDismiss={() => setFeedback(null)}
+      />
+      {feedback && feedback.tone === "error" ? (
+        <Alert tone="error" role="alert">
           {feedback.text}
         </Alert>
       ) : null}

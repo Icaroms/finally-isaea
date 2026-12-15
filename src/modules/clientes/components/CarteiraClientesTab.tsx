@@ -27,6 +27,13 @@ export function CarteiraClientesTab({
   const [q, setQ] = useState("");
   const [appliedQ, setAppliedQ] = useState("");
   const [beneficioFiltro, setBeneficioFiltro] = useState<string>("");
+  const [statusFiltro, setStatusFiltro] = useState<
+    | "todos"
+    | "com_contrato"
+    | "sem_contrato"
+    | "com_procuracao"
+    | "sem_gov"
+  >("todos");
 
   // Feedback de copia em 1 clique (chave: `${clienteId}:${campo}`)
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -120,9 +127,23 @@ export function CarteiraClientesTab({
     setAppliedQ(q);
   }
 
+  const clientesFiltrados = clientes.filter((cl) => {
+    if (statusFiltro === "com_contrato") return Boolean(cl.contrato_assinado);
+    if (statusFiltro === "sem_contrato") return !cl.contrato_assinado;
+    if (statusFiltro === "com_procuracao")
+      return Boolean(cl.procuracao_assinada);
+    if (statusFiltro === "sem_gov") return !cl.possui_senha_gov;
+    return true;
+  });
+
+  const hasActiveFilters =
+    appliedQ.trim() !== "" ||
+    beneficioFiltro !== "" ||
+    statusFiltro !== "todos";
+
   return (
     <div className="space-y-5">
-      {/* Busca + Filtro por Beneficio */}
+      {/* Busca + Filtro por Beneficio e Assinaturas */}
       <Card className="space-y-4 p-4">
         <form
           onSubmit={handleSearchSubmit}
@@ -131,12 +152,26 @@ export function CarteiraClientesTab({
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Buscar cliente por nome ou CPF completo (11 digitos)..."
+            placeholder="Buscar cliente por nome ou CPF completo (11 dígitos)..."
             className="flex-1"
           />
           <Button type="submit" variant="secondary">
             Filtrar
           </Button>
+          {hasActiveFilters ? (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setQ("");
+                setAppliedQ("");
+                setBeneficioFiltro("");
+                setStatusFiltro("todos");
+              }}
+            >
+              Limpar filtros
+            </Button>
+          ) : null}
         </form>
 
         <div className="flex flex-wrap gap-1.5">
@@ -152,7 +187,7 @@ export function CarteiraClientesTab({
                 : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
             }`}
           >
-            Todos os Beneficios
+            Todos os Benefícios
           </button>
           {BENEFICIOS_PREVIDENCIARIOS.map((b) => (
             <button
@@ -171,6 +206,45 @@ export function CarteiraClientesTab({
               {b.shortLabel}
             </button>
           ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { value: "todos", label: "Todos" },
+                { value: "com_contrato", label: "Com Contrato" },
+                { value: "sem_contrato", label: "Sem Contrato" },
+                { value: "com_procuracao", label: "Com Procuração" },
+                { value: "sem_gov", label: "Sem Senha Gov.br" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setStatusFiltro(opt.value)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                  statusFiltro === opt.value
+                    ? "border-[var(--brand-primary)]/60 bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          {!loading ? (
+            <span className="text-xs text-[var(--text-muted)] tabular-nums">
+              Mostrando{" "}
+              <strong className="text-[var(--text-primary)]">
+                {clientesFiltrados.length}
+              </strong>{" "}
+              {clientesFiltrados.length === 1 ? "cliente" : "clientes"}
+              {clientesFiltrados.length !== clientes.length
+                ? ` de ${clientes.length}`
+                : ""}
+            </span>
+          ) : null}
         </div>
       </Card>
 
@@ -200,7 +274,7 @@ export function CarteiraClientesTab({
           <p className="p-6 text-sm text-[var(--text-muted)]">
             Carregando carteira de clientes...
           </p>
-        ) : clientes.length === 0 ? (
+        ) : clientesFiltrados.length === 0 ? (
           <p className="p-8 text-center text-sm text-[var(--text-muted)]">
             Nenhum cliente encontrado com os filtros atuais.
           </p>
@@ -217,7 +291,7 @@ export function CarteiraClientesTab({
                     Senha Gov.br
                   </th>
                   <th className="min-w-[140px] whitespace-nowrap px-4 py-3">
-                    Beneficios
+                    Benefícios
                   </th>
                   <th className="w-[165px] whitespace-nowrap px-4 py-3">
                     Assinaturas
@@ -234,7 +308,7 @@ export function CarteiraClientesTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] [&_td]:align-middle">
-                {clientes.map((cl) => {
+                {clientesFiltrados.map((cl) => {
                   const sens = sensiveisMap[cl.id];
                   const cpfDisplay = sens?.cpf ?? cl.cpf_mascarado;
                   const canCopyCpf = Boolean(sens?.cpf);
@@ -346,7 +420,7 @@ export function CarteiraClientesTab({
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-1">
                           {cl.beneficios.length === 0 ? (
-                            <Badge tone="neutral">Nao definido</Badge>
+                            <Badge tone="neutral">Não definido</Badge>
                           ) : (
                             cl.beneficios.map((b) => (
                               <Badge key={b} tone="brand">
@@ -363,7 +437,7 @@ export function CarteiraClientesTab({
                               <Badge tone="success">Contrato</Badge>
                             ) : null}
                             {cl.procuracao_assinada ? (
-                              <Badge tone="success">Procuracao</Badge>
+                              <Badge tone="success">Procuração</Badge>
                             ) : null}
                           </div>
                         ) : (
