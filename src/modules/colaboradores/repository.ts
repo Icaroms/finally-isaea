@@ -9,6 +9,7 @@ export interface ColaboradorRecord {
   papel: PapelColaborador;
   status: "ativo" | "inativo";
   cargo_funcao_id?: string | null;
+  oculto_historico?: boolean;
   criado_em: string;
   atualizado_em: string;
   criado_por: string | null;
@@ -56,7 +57,7 @@ export interface AuditParams {
 }
 
 const COLABORADOR_COLUMNS =
-  "id, auth_user_id, nome_completo, email, papel, status, cargo_funcao_id, criado_em, atualizado_em, criado_por, desativado_em, desativado_por";
+  "id, auth_user_id, nome_completo, email, papel, status, cargo_funcao_id, oculto_historico, criado_em, atualizado_em, criado_por, desativado_em, desativado_por";
 
 export async function findColaboradorByAuthUserId(
   supabase: SupabaseClient,
@@ -114,8 +115,12 @@ export async function listAllColaboradores(
     .select(COLABORADOR_COLUMNS)
     .order("nome_completo", { ascending: true });
 
+  const rows = ((data as ColaboradorRecord[] | null) ?? []).filter(
+    (row) => !row.oculto_historico
+  );
+
   return {
-    data: (data as ColaboradorRecord[] | null) ?? [],
+    data: rows,
     error: error?.message ?? null,
   };
 }

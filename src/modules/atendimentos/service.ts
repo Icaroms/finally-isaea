@@ -133,13 +133,15 @@ export async function createAtendimentoRecepcao(
 export async function puxarAtendimentoComercial(
   supabase: SupabaseClient,
   atendimentoId: string,
-  meta: RequestMeta
+  meta: RequestMeta,
+  atendenteId: string | null = null
 ) {
   await requireActiveColaborador(supabase, meta);
 
   const { data, error, code } = await puxarAtendimentoRpc(
     supabase,
-    atendimentoId
+    atendimentoId,
+    atendenteId
   );
 
   if (error || !data) {
@@ -149,7 +151,7 @@ export async function puxarAtendimentoComercial(
 
     if (isForbidden) {
       await tryRecordDomainAudit(supabase, {
-        acao: "finalizar_atendimento_comercial",
+        acao: "puxar_atendimento_comercial",
         entidade: "atendimentos_recepcao",
         entidadeId: atendimentoId,
         sucesso: false,
