@@ -121,6 +121,8 @@ export default function EquipePage() {
   const [lastInvited, setLastInvited] = useState<{
     nome: string;
     email: string;
+    inviteLink?: string | null;
+    emailSent?: boolean;
   } | null>(null);
   const [copiedWelcome, setCopiedWelcome] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -209,7 +211,12 @@ export default function EquipePage() {
 
     try {
       const res = await fetchJsonSafe<
-        ApiErrorPayload & { colaborador?: ColaboradorItem }
+        ApiErrorPayload & {
+          colaborador?: ColaboradorItem & {
+            invite_link?: string | null;
+            email_enviado?: boolean;
+          };
+        }
       >("/api/colaboradores/invite", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -230,14 +237,23 @@ export default function EquipePage() {
 
       const emailSent = res.data?.colaborador?.email ?? inviteEmail;
       const nomeSent = res.data?.colaborador?.nome_completo ?? inviteNome;
-      setLastInvited({ nome: nomeSent, email: emailSent });
+      const inviteLink = res.data?.colaborador?.invite_link ?? null;
+      const mailOk = res.data?.colaborador?.email_enviado !== false;
+      setLastInvited({
+        nome: nomeSent,
+        email: emailSent,
+        inviteLink,
+        emailSent: mailOk,
+      });
       setCopiedWelcome(false);
       setInviteNome("");
       setInviteEmail("");
       setInvitePapel("analista");
       setFeedback({
-        tone: "info",
-        text: `Convite enviado para ${emailSent}.`,
+        tone: mailOk ? "info" : "warning",
+        text: mailOk
+          ? `Convite enviado para ${emailSent}.`
+          : `Colaborador cadastrado! Limite de envio de e-mail atingido no momento — copie o link direto de ativação abaixo e envie pelo WhatsApp.`,
       });
       await loadEquipe();
     } catch {
@@ -395,6 +411,8 @@ export default function EquipePage() {
       const res = await fetchJsonSafe<
         ApiErrorPayload & {
           ok?: boolean;
+          mode?: string;
+          invite_link?: string | null;
           email?: string;
           nome_completo?: string;
         }
@@ -410,11 +428,19 @@ export default function EquipePage() {
         return;
       }
 
-      setLastInvited({ nome: item.nome_completo, email: item.email });
+      const generatedLink = res.data?.invite_link ?? null;
+      setLastInvited({
+        nome: item.nome_completo,
+        email: item.email,
+        inviteLink: generatedLink,
+        emailSent: !generatedLink,
+      });
       setCopiedWelcome(false);
       setFeedback({
-        tone: "info",
-        text: `Novo link de convite enviado para ${item.email}.`,
+        tone: generatedLink ? "warning" : "info",
+        text: generatedLink
+          ? `Link direto de ativação gerado para ${item.nome_completo}! Clique em "Copiar mensagem para WhatsApp" acima para enviar.`
+          : `Novo link de convite enviado por e-mail para ${item.email}.`,
       });
     } finally {
       setResendingId(null);
@@ -577,7 +603,13 @@ export default function EquipePage() {
                       "",
                       `Seu acesso ao *GestorPrev* (Sistema de Gestão Previdenciária) foi liberado.`,
                       "",
-                      `1. Abra o e-mail enviado para *${lastInvited.email}* e clique em *"Ativar minha conta no GestorPrev"*.`,
+                      ...(lastInvited.inviteLink
+                        ? [
+                            `1. Clique no seu link exclusivo de ativação: ${lastInvited.inviteLink}`,
+                          ]
+                        : [
+                            `1. Abra o e-mail enviado para *${lastInvited.email}* e clique em *"Ativar minha conta no GestorPrev"*.`,
+                          ]),
                       `2. Ative a verificação em 2 etapas (MFA) com Google Authenticator ou similar.`,
                       `3. Depois, sempre acesse por: ${appUrl}`,
                       "",
