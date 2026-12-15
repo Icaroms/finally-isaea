@@ -27,13 +27,19 @@ export function CarteiraClientesTab({
   const [q, setQ] = useState("");
   const [appliedQ, setAppliedQ] = useState("");
   const [beneficioFiltro, setBeneficioFiltro] = useState<string>("");
-  const [statusFiltro, setStatusFiltro] = useState<
-    | "todos"
-    | "com_contrato"
-    | "sem_contrato"
-    | "com_procuracao"
-    | "sem_gov"
-  >("todos");
+  const [filterPanelOpen, setFilterPanelOpen] = useState(false);
+  const [contratoFiltro, setContratoFiltro] = useState<
+    "qualquer" | "assinado" | "pendente"
+  >("qualquer");
+  const [procuracaoFiltro, setProcuracaoFiltro] = useState<
+    "qualquer" | "assinada" | "pendente"
+  >("qualquer");
+  const [govFiltro, setGovFiltro] = useState<
+    "qualquer" | "cadastrada" | "sem_senha"
+  >("qualquer");
+  const [ordenacao, setOrdenacao] = useState<
+    "recentes" | "nome_asc" | "mais_msgs"
+  >("recentes");
 
   // Feedback de copia em 1 clique (chave: `${clienteId}:${campo}`)
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -127,112 +133,273 @@ export function CarteiraClientesTab({
     setAppliedQ(q);
   }
 
-  const clientesFiltrados = clientes.filter((cl) => {
-    if (statusFiltro === "com_contrato") return Boolean(cl.contrato_assinado);
-    if (statusFiltro === "sem_contrato") return !cl.contrato_assinado;
-    if (statusFiltro === "com_procuracao")
-      return Boolean(cl.procuracao_assinada);
-    if (statusFiltro === "sem_gov") return !cl.possui_senha_gov;
-    return true;
-  });
+  const clientesFiltrados = clientes
+    .filter((cl) => {
+      if (contratoFiltro === "assinado" && !cl.contrato_assinado) return false;
+      if (contratoFiltro === "pendente" && cl.contrato_assinado) return false;
+      if (procuracaoFiltro === "assinada" && !cl.procuracao_assinada)
+        return false;
+      if (procuracaoFiltro === "pendente" && cl.procuracao_assinada)
+        return false;
+      if (govFiltro === "cadastrada" && !cl.possui_senha_gov) return false;
+      if (govFiltro === "sem_senha" && cl.possui_senha_gov) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      if (ordenacao === "nome_asc") {
+        return a.nome_completo.localeCompare(b.nome_completo, "pt-BR");
+      }
+      if (ordenacao === "mais_msgs") {
+        return b.total_mensagens - a.total_mensagens;
+      }
+      return 0;
+    });
 
-  const hasActiveFilters =
-    appliedQ.trim() !== "" ||
-    beneficioFiltro !== "" ||
-    statusFiltro !== "todos";
+  const activeFilterChips: Array<{
+    key: string;
+    label: string;
+    onClear: () => void;
+  }> = [];
+  if (beneficioFiltro) {
+    activeFilterChips.push({
+      key: "beneficio",
+      label: `Benefício: ${getBeneficioShortLabel(beneficioFiltro)}`,
+      onClear: () => {
+        setLoading(true);
+        setBeneficioFiltro("");
+      },
+    });
+  }
+  if (contratoFiltro !== "qualquer") {
+    activeFilterChips.push({
+      key: "contrato",
+      label:
+        contratoFiltro === "assinado"
+          ? "Contrato: Assinado"
+          : "Contrato: Pendente",
+      onClear: () => setContratoFiltro("qualquer"),
+    });
+  }
+  if (procuracaoFiltro !== "qualquer") {
+    activeFilterChips.push({
+      key: "procuracao",
+      label:
+        procuracaoFiltro === "assinada"
+          ? "Procuração: Assinada"
+          : "Procuração: Pendente",
+      onClear: () => setProcuracaoFiltro("qualquer"),
+    });
+  }
+  if (govFiltro !== "qualquer") {
+    activeFilterChips.push({
+      key: "gov",
+      label:
+        govFiltro === "cadastrada" ? "Gov.br: Cadastrada" : "Gov.br: Sem senha",
+      onClear: () => setGovFiltro("qualquer"),
+    });
+  }
+  if (ordenacao !== "recentes") {
+    activeFilterChips.push({
+      key: "ordem",
+      label:
+        ordenacao === "nome_asc"
+          ? "Ordem: Nome (A–Z)"
+          : "Ordem: Mais registros",
+      onClear: () => setOrdenacao("recentes"),
+    });
+  }
+
+  const activeCount = activeFilterChips.length;
+  const hasAnyFilter = appliedQ.trim() !== "" || activeCount > 0;
+
+  function clearAllFilters() {
+    if (beneficioFiltro !== "" || appliedQ.trim() !== "") {
+      setLoading(true);
+    }
+    setQ("");
+    setAppliedQ("");
+    setBeneficioFiltro("");
+    setContratoFiltro("qualquer");
+    setProcuracaoFiltro("qualquer");
+    setGovFiltro("qualquer");
+    setOrdenacao("recentes");
+  }
 
   return (
     <div className="space-y-5">
-      {/* Busca + Filtro por Beneficio e Assinaturas */}
-      <Card className="space-y-4 p-4">
-        <form
-          onSubmit={handleSearchSubmit}
-          className="flex flex-col gap-2 sm:flex-row"
-        >
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Buscar cliente por nome ou CPF completo (11 dígitos)..."
-            className="flex-1"
-          />
-          <Button type="submit" variant="secondary">
-            Filtrar
-          </Button>
-          {hasActiveFilters ? (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setQ("");
-                setAppliedQ("");
-                setBeneficioFiltro("");
-                setStatusFiltro("todos");
-              }}
-            >
-              Limpar filtros
+      {/* Busca + Painel de Filtros Configuraveis */}
+      <Card className="space-y-3 p-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <form
+            onSubmit={handleSearchSubmit}
+            className="flex flex-1 flex-col gap-2 sm:flex-row"
+          >
+            <Input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Buscar cliente por nome ou CPF completo (11 dígitos)..."
+              className="flex-1"
+            />
+            <Button type="submit" variant="secondary">
+              Buscar
             </Button>
-          ) : null}
-        </form>
+          </form>
 
-        <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
-            onClick={() => {
-              setLoading(true);
-              setBeneficioFiltro("");
-            }}
-            className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-              beneficioFiltro === ""
-                ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
-                : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+            onClick={() => setFilterPanelOpen((prev) => !prev)}
+            aria-expanded={filterPanelOpen}
+            className={`inline-flex items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
+              filterPanelOpen || activeCount > 0
+                ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             }`}
           >
-            Todos os Benefícios
-          </button>
-          {BENEFICIOS_PREVIDENCIARIOS.map((b) => (
-            <button
-              key={b.value}
-              type="button"
-              onClick={() => {
-                setLoading(true);
-                setBeneficioFiltro(b.value);
-              }}
-              className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                beneficioFiltro === b.value
-                  ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
-                  : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-              }`}
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.75}
+              className="h-4 w-4"
+              aria-hidden="true"
             >
-              {b.shortLabel}
-            </button>
-          ))}
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M3 5h14M6 10h8M8.5 15h3"
+              />
+            </svg>
+            <span>Filtros</span>
+            {activeCount > 0 ? (
+              <span className="inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-[var(--brand-primary)] px-1 text-[10px] font-bold text-white tabular-nums">
+                {activeCount}
+              </span>
+            ) : null}
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { value: "todos", label: "Todos" },
-                { value: "com_contrato", label: "Com Contrato" },
-                { value: "sem_contrato", label: "Sem Contrato" },
-                { value: "com_procuracao", label: "Com Procuração" },
-                { value: "sem_gov", label: "Sem Senha Gov.br" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setStatusFiltro(opt.value)}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                  statusFiltro === opt.value
-                    ? "border-[var(--brand-primary)]/60 bg-[var(--brand-soft)] text-[var(--brand-text)]"
-                    : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
+        {/* Painel configuravel estilo YouTube/Linear */}
+        {filterPanelOpen ? (
+          <div className="grid gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-4 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Benefício
+              </p>
+              <select
+                value={beneficioFiltro}
+                onChange={(e) => {
+                  setLoading(true);
+                  setBeneficioFiltro(e.target.value);
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--brand-primary)] focus:outline-none"
               >
-                {opt.label}
+                <option value="">Todos os benefícios</option>
+                {BENEFICIOS_PREVIDENCIARIOS.map((b) => (
+                  <option key={b.value} value={b.value}>
+                    {b.shortLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Contrato
+              </p>
+              <select
+                value={contratoFiltro}
+                onChange={(e) =>
+                  setContratoFiltro(e.target.value as typeof contratoFiltro)
+                }
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--brand-primary)] focus:outline-none"
+              >
+                <option value="qualquer">Qualquer</option>
+                <option value="assinado">Assinado</option>
+                <option value="pendente">Pendente</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Procuração
+              </p>
+              <select
+                value={procuracaoFiltro}
+                onChange={(e) =>
+                  setProcuracaoFiltro(e.target.value as typeof procuracaoFiltro)
+                }
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--brand-primary)] focus:outline-none"
+              >
+                <option value="qualquer">Qualquer</option>
+                <option value="assinada">Assinada</option>
+                <option value="pendente">Pendente</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Senha Gov.br
+              </p>
+              <select
+                value={govFiltro}
+                onChange={(e) =>
+                  setGovFiltro(e.target.value as typeof govFiltro)
+                }
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--brand-primary)] focus:outline-none"
+              >
+                <option value="qualquer">Qualquer</option>
+                <option value="cadastrada">Cadastrada</option>
+                <option value="sem_senha">Sem senha</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Ordenar por
+              </p>
+              <select
+                value={ordenacao}
+                onChange={(e) =>
+                  setOrdenacao(e.target.value as typeof ordenacao)
+                }
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--brand-primary)] focus:outline-none"
+              >
+                <option value="recentes">Mais recentes</option>
+                <option value="nome_asc">Nome (A–Z)</option>
+                <option value="mais_msgs">Mais registros</option>
+              </select>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Barra de chips ativos + contador */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeFilterChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.onClear}
+                title="Remover filtro"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--brand-primary)]/40 bg-[var(--brand-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--brand-text)] transition hover:border-[var(--brand-primary)]"
+              >
+                <span>{chip.label}</span>
+                <span aria-hidden="true" className="font-bold opacity-80">
+                  ×
+                </span>
               </button>
             ))}
+            {hasAnyFilter ? (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:underline"
+              >
+                Limpar tudo
+              </button>
+            ) : null}
           </div>
+
           {!loading ? (
             <span className="text-xs text-[var(--text-muted)] tabular-nums">
               Mostrando{" "}
@@ -315,6 +482,10 @@ export function CarteiraClientesTab({
                   const nomeKey = `${cl.id}:nome`;
                   const cpfKey = `${cl.id}:cpf`;
                   const govKey = `${cl.id}:gov`;
+                  const telKey = `${cl.id}:tel`;
+                  const telFormatted = cl.telefone
+                    ? formatPhoneInput(cl.telefone)
+                    : null;
                   return (
                     <tr
                       key={cl.id}
@@ -447,12 +618,27 @@ export function CarteiraClientesTab({
                         )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-xs leading-5 text-[var(--text-secondary)]">
-                        {cl.telefone ? (
-                          <span>
-                            {formatPhoneInput(cl.telefone)}{" "}
-                            <span className="text-[var(--text-muted)]">
-                              ({cl.telefone_tipo})
-                            </span>
+                        {telFormatted ? (
+                          <span className="relative inline-block">
+                            <button
+                              type="button"
+                              onClick={() => void copyCell(telFormatted, telKey)}
+                              title="Clique para copiar o telefone"
+                              className="rounded px-1 -mx-1 transition hover:bg-[var(--surface-muted)] hover:text-[var(--brand-text)]"
+                            >
+                              {telFormatted}{" "}
+                              <span className="text-[var(--text-muted)]">
+                                ({cl.telefone_tipo})
+                              </span>
+                            </button>
+                            {copiedKey === telKey ? (
+                              <span
+                                role="status"
+                                className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                              >
+                                Copiado!
+                              </span>
+                            ) : null}
                           </span>
                         ) : (
                           <span className="text-[var(--text-muted)]">
