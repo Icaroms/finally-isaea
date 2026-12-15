@@ -11,14 +11,20 @@ import {
 } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
+  BENEFICIOS_CONCRETOS,
   BENEFICIOS_PREVIDENCIARIOS,
+  formatDurationMs,
   formatPhoneInput,
+  getBeneficioShortLabel,
+  getMesaLabel,
   getTagAtendimentoLabel,
   normalizeUpperName,
   parseCidsList,
   TAGS_ATENDIMENTO,
+  type BeneficioConcreto,
   type BeneficioPrevidenciario,
   type CadUnicoStatus,
+  type MesaAtendimento,
   type TagAtendimento,
   type TelefoneAdicional,
   type TelefoneTipo,
@@ -42,6 +48,7 @@ import type { CarteiraClienteDTO } from "@/modules/clientes/repository";
 import type { IndicadorDTO } from "@/modules/indicadores/repository";
 import type { ChatItemDTO } from "@/modules/chat/repository";
 import type { DocumentoOperacionalDTO } from "@/modules/documentos/repository";
+import type { ClienteAtendimentoHistoricoDTO } from "@/app/api/clientes/[id]/atendimentos/route";
 
 async function computeFileSha256Hex(file: File): Promise<string> {
   const buf = await file.arrayBuffer();
@@ -57,7 +64,7 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export type DrawerTab = "mensagens" | "arquivos" | "ficha";
+export type DrawerTab = "mensagens" | "arquivos" | "visitas" | "ficha";
 
 interface ClientDossierDrawerProps {
   clienteId: string | null;
@@ -98,6 +105,7 @@ export function ClientDossierDrawer({
   // Mensagens & Anexos
   const [mensagens, setMensagens] = useState<ChatItemDTO[]>([]);
   const [documentos, setDocumentos] = useState<DocumentoOperacionalDTO[]>([]);
+  const [visitas, setVisitas] = useState<ClienteAtendimentoHistoricoDTO[]>([]);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [novaMensagem, setNovaMensagem] = useState("");
@@ -144,6 +152,11 @@ export function ClientDossierDrawer({
   >([]);
   const [editEmail, setEditEmail] = useState("");
   const [editBeneficio, setEditBeneficio] = useState("");
+  const [editBeneficiosAvaliados, setEditBeneficiosAvaliados] = useState<
+    BeneficioConcreto[]
+  >([]);
+  const [editContratoAssinado, setEditContratoAssinado] = useState(false);
+  const [editProcuracaoAssinada, setEditProcuracaoAssinada] = useState(false);
   const [editCadNaoTem, setEditCadNaoTem] = useState(false);
   const [editCadNaoSabeData, setEditCadNaoSabeData] = useState(false);
   const [editCadData, setEditCadData] = useState("");
@@ -165,6 +178,9 @@ export function ClientDossierDrawer({
     setEditTelefonesAdicionais(item.telefones_adicionais ?? []);
     setEditEmail(item.email ?? "");
     setEditBeneficio(item.beneficio_interesse ?? "");
+    setEditBeneficiosAvaliados(item.beneficios_avaliados ?? []);
+    setEditContratoAssinado(Boolean(item.contrato_assinado));
+    setEditProcuracaoAssinada(Boolean(item.procuracao_assinada));
     setEditCadNaoTem(item.cadunico_status === "nao_possui");
     setEditCadNaoSabeData(item.cadunico_status === "possui_sem_data");
     setEditCadData(item.cadunico_ultima_atualizacao ?? "");
@@ -227,7 +243,11 @@ export function ClientDossierDrawer({
         `/api/clientes/${clienteId}/documentos`,
         { cache: "no-store" }
       ),
-    ]).then(([clRes, msgRes, docRes]) => {
+      fetchJsonSafe<{ atendimentos?: ClienteAtendimentoHistoricoDTO[] }>(
+        `/api/clientes/${clienteId}/atendimentos`,
+        { cache: "no-store" }
+      ),
+    ]).then(([clRes, msgRes, docRes, visRes]) => {
       if (!active) return;
       setDrawerTab(initialTab);
       setDrawerFeedback(null);
@@ -249,6 +269,9 @@ export function ClientDossierDrawer({
       );
       setDocumentos(
         docRes.ok && docRes.data?.documentos ? docRes.data.documentos : []
+      );
+      setVisitas(
+        visRes.ok && visRes.data?.atendimentos ? visRes.data.atendimentos : []
       );
     });
     return () => {
@@ -583,6 +606,9 @@ export function ClientDossierDrawer({
           email: editEmail.trim() || null,
           beneficio_interesse:
             (editBeneficio || null) as BeneficioPrevidenciario | null,
+          beneficios_avaliados: editBeneficiosAvaliados,
+          contrato_assinado: editContratoAssinado,
+          procuracao_assinada: editProcuracaoAssinada,
           cadunico_status: editCadStatus,
           cadunico_ultima_atualizacao:
             editCadStatus === "possui" ? editCadData || null : null,
@@ -730,6 +756,20 @@ export function ClientDossierDrawer({
             }`}
           >
             Arquivos ({documentos.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerTab("visitas");
+              setDrawerFeedback(null);
+            }}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              drawerTab === "visitas"
+                ? "bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            Visitas ({visitas.length})
           </button>
           <button
             type="button"
@@ -987,6 +1027,110 @@ export function ClientDossierDrawer({
                 </ul>
               )}
             </div>
+          ) : drawerTab === "visitas" ? (
+            <div className="space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  Histórico de Visitas e Atendimentos
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Passagens pela recepção e atendimentos comerciais com tempos
+                  de espera e duração.
+                </p>
+              </div>
+              {visitas.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[var(--border-subtle)] p-6 text-center text-xs text-[var(--text-muted)]">
+                  Nenhuma visita registrada para este cliente ainda.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {visitas.map((v) => {
+                    const waitMs = v.iniciou_atendimento_em
+                      ? Date.parse(v.iniciou_atendimento_em) -
+                        Date.parse(v.chegou_em)
+                      : null;
+                    const durMs =
+                      v.iniciou_atendimento_em && v.finalizou_atendimento_em
+                        ? Date.parse(v.finalizou_atendimento_em) -
+                          Date.parse(v.iniciou_atendimento_em)
+                        : null;
+                    const statusTone =
+                      v.status === "concluido"
+                        ? "success"
+                        : v.status === "cancelado"
+                          ? "danger"
+                          : v.status === "em_atendimento"
+                            ? "brand"
+                            : "warning";
+                    const statusLabel =
+                      v.status === "concluido"
+                        ? "Concluído"
+                        : v.status === "cancelado"
+                          ? "Cancelado"
+                          : v.status === "em_atendimento"
+                            ? "Em atendimento"
+                            : "Aguardando";
+                    return (
+                      <div
+                        key={v.id}
+                        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/35 p-3.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge tone={statusTone}>{statusLabel}</Badge>
+                            <Badge tone="neutral">
+                              {getMesaLabel(v.mesa_destino as MesaAtendimento)}
+                            </Badge>
+                            {v.beneficios_avaliados.length > 0
+                              ? v.beneficios_avaliados.map((b) => (
+                                  <Badge key={b} tone="brand">
+                                    {getBeneficioShortLabel(b)}
+                                  </Badge>
+                                ))
+                              : v.beneficio_foco ? (
+                                  <Badge tone="brand">
+                                    {getBeneficioShortLabel(v.beneficio_foco)}
+                                  </Badge>
+                                ) : null}
+                          </div>
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            {new Date(v.chegou_em).toLocaleString("pt-BR", {
+                              day: "2-digit",
+                              month: "2-digit",
+                              year: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+                          Atendente:{" "}
+                          <strong className="text-[var(--text-primary)]">
+                            {v.atendente_nome ?? "Não atribuído"}
+                          </strong>
+                          {waitMs !== null
+                            ? ` · Espera: ${formatDurationMs(waitMs)}`
+                            : ""}
+                          {durMs !== null
+                            ? ` · Duração: ${formatDurationMs(durMs)}`
+                            : ""}
+                        </p>
+                        {v.resumo_atendimento ? (
+                          <p className="mt-1.5 whitespace-pre-wrap rounded-lg bg-[var(--surface-card)]/70 p-2 text-[11px] text-[var(--text-secondary)]">
+                            {v.resumo_atendimento}
+                          </p>
+                        ) : null}
+                        {v.motivo_cancelamento ? (
+                          <p className="mt-1.5 text-[11px] text-red-400">
+                            Motivo: {v.motivo_cancelamento}
+                          </p>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : (
             <div className="space-y-6">
               {/* Cofre Seguro: CPF Completo + Senha Gov.br (MFA obrigatorio) */}
@@ -1164,6 +1308,70 @@ export function ClientDossierDrawer({
                         ))}
                       </Select>
                     </div>
+                    <div className="sm:col-span-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/35 p-3">
+                      <p className="text-xs font-semibold text-[var(--text-primary)]">
+                        Assinaturas (Contrato e Procuração)
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-5 text-xs text-[var(--text-secondary)]">
+                        <label className="inline-flex cursor-pointer items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={editContratoAssinado}
+                            onChange={(e) =>
+                              setEditContratoAssinado(e.target.checked)
+                            }
+                            className="h-4 w-4 rounded border-[var(--border-strong)]"
+                          />
+                          <span>Contrato assinado</span>
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={editProcuracaoAssinada}
+                            onChange={(e) =>
+                              setEditProcuracaoAssinada(e.target.checked)
+                            }
+                            className="h-4 w-4 rounded border-[var(--border-strong)]"
+                          />
+                          <span>Procuração assinada</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <FieldLabel>
+                        Benefícios avaliados (clique para marcar/desmarcar)
+                      </FieldLabel>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {BENEFICIOS_CONCRETOS.map((b) => {
+                          const checked = editBeneficiosAvaliados.includes(
+                            b.value
+                          );
+                          return (
+                            <button
+                              key={b.value}
+                              type="button"
+                              onClick={() =>
+                                setEditBeneficiosAvaliados((prev) =>
+                                  checked
+                                    ? prev.filter((item) => item !== b.value)
+                                    : [...prev, b.value]
+                                )
+                              }
+                              className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                                checked
+                                  ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                                  : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                              }`}
+                            >
+                              {checked ? "✓ " : ""}
+                              {b.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div>
                       <FieldLabel htmlFor="drawer-edit-tel">
                         Telefone principal

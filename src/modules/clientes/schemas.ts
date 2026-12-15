@@ -208,6 +208,8 @@ export const updateClienteSchema = z
       emptyToNull,
       z.string().trim().max(2000, "Observacoes excedem 2000 caracteres.").nullable().optional()
     ),
+    contrato_assinado: z.boolean().optional(),
+    procuracao_assinada: z.boolean().optional(),
     ...clienteExtFieldsShape,
   })
   .superRefine((data, ctx) => {

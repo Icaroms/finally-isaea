@@ -97,9 +97,18 @@ export function CarteiraClientesTab({
     }
   }, []);
 
-  // Unico efeito de carga (elimina duplo fetch no submit!)
+  // Busca em tempo real com debounce (300ms)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setAppliedQ((prev) => (prev === q ? prev : q));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [q]);
+
+  // Unico efeito de carga com AbortController (elimina corrida de busca)
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const qs = new URLSearchParams();
     if (appliedQ.trim()) qs.set("q", appliedQ.trim());
     if (beneficioFiltro) qs.set("beneficio", beneficioFiltro);
@@ -107,23 +116,25 @@ export function CarteiraClientesTab({
     void fetchJsonSafe<{
       clientes?: CarteiraClienteDTO[];
       error?: string;
-    }>(`/api/clientes/carteira?${qs.toString()}`, { cache: "no-store" }).then(
-      (res) => {
-        if (!active) return;
-        if (!res.ok) {
-          setError(res.data?.error ?? "Falha ao carregar base de clientes.");
-          setClientes([]);
-        } else {
-          setError(null);
-          const list = res.data?.clientes ?? [];
-          setClientes(list);
-          void loadSensiveisLote(list.map((c) => c.id));
-        }
-        setLoading(false);
+    }>(`/api/clientes/carteira?${qs.toString()}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    }).then((res) => {
+      if (!active || controller.signal.aborted) return;
+      if (!res.ok) {
+        setError(res.data?.error ?? "Falha ao carregar base de clientes.");
+        setClientes([]);
+      } else {
+        setError(null);
+        const list = res.data?.clientes ?? [];
+        setClientes(list);
+        void loadSensiveisLote(list.map((c) => c.id));
       }
-    );
+      setLoading(false);
+    });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [appliedQ, beneficioFiltro, refreshKey, loadSensiveisLote]);
 
