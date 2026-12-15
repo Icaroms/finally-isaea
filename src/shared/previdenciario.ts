@@ -24,7 +24,7 @@ export const BENEFICIO_CONCRETO_VALUES = BENEFICIOS_CONCRETOS.map(
 export const BENEFICIOS_PREVIDENCIARIOS = [
   {
     value: "avaliar",
-    label: "Avaliar tipo de beneficio (Comercial)",
+    label: "Avaliar tipo de beneficio",
     shortLabel: "Avaliar",
   },
   ...BENEFICIOS_CONCRETOS,
@@ -38,7 +38,7 @@ export const BENEFICIO_VALUES = BENEFICIOS_PREVIDENCIARIOS.map(
 ) as [BeneficioPrevidenciario, ...BeneficioPrevidenciario[]];
 
 export const MESAS_ATENDIMENTO = [
-  { value: "consultor", label: "Consultor", shortLabel: "Consultor" },
+  { value: "consultor", label: "Comercial", shortLabel: "Comercial" },
   {
     value: "administradora_principal",
     label: "Administradora Principal",

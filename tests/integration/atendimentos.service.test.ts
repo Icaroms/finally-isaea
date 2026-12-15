@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   finalizarAtendimentoComercial,
   puxarAtendimentoComercial,
+  redirecionarAtendimentoAguardando,
 } from "@/modules/atendimentos/service";
 import { AppServiceError } from "@/shared/service-error";
 
@@ -99,5 +100,32 @@ describe("Atendimentos service (concorrencia e finalizacao)", () => {
     expect(result.encaminhado_id).toBe(
       "00000000-0000-4000-8000-000000000002"
     );
+  });
+
+  it("redireciona atendimento aguardando para outra mesa sem puxar", async () => {
+    const supabase = createMockSupabase((fn) => {
+      if (fn === "redirecionar_atendimento_aguardando") {
+        return {
+          data: [
+            {
+              id: "00000000-0000-4000-8000-000000000001",
+              mesa_destino: "consultor_juridico",
+              atendente_alvo_id: null,
+            },
+          ],
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    });
+
+    const result = await redirecionarAtendimentoAguardando(
+      supabase,
+      "00000000-0000-4000-8000-000000000001",
+      { mesa_destino: "consultor_juridico", atendente_alvo_id: null },
+      META
+    );
+
+    expect(result.mesa_destino).toBe("consultor_juridico");
   });
 });

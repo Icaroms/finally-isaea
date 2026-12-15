@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_CONCRETOS,
+  calculateAgeFromIsoDate,
   formatDurationMs,
+  formatPhoneInput,
   getBeneficioShortLabel,
   getMesaLabel,
   MESAS_ATENDIMENTO,
@@ -12,36 +14,78 @@ import {
   type MesaAtendimento,
 } from "@/shared/previdenciario";
 import {
-  RichMessageContent,
-  RichMessageEditor,
-} from "@/modules/clientes/components/RichMessageBox";
+  IconArrowRightLeft,
+  IconLock,
+  IconMessageSquare,
+} from "@/shared/ui/icons";
 import {
   Alert,
   Badge,
   Button,
   Card,
   FieldLabel,
+  Input,
   Select,
 } from "@/shared/ui/primitives";
+import { RichMessageEditor } from "@/modules/clientes/components/RichMessageBox";
+import { LiveTimer } from "@/modules/clientes/components/LiveTimer";
+import type { DrawerTab } from "@/modules/clientes/components/ClientDossierDrawer";
 import type { AtendimentoDiaDTO } from "@/modules/atendimentos/repository";
+import type { AtendenteAtivoDTO } from "@/modules/cargos/repository";
+
+export interface ClienteSensivelResumo {
+  cpf: string;
+  possui_senha_gov: boolean;
+  pode_ver_senha_gov: boolean;
+  senha_gov: string | null;
+}
 
 interface ComercialTabProps {
   atendimentos: AtendimentoDiaDTO[];
+  atendentes: AtendenteAtivoDTO[];
   clockOffsetMs: number;
-  nowMs: number;
+  sensiveisMap?: Record<string, ClienteSensivelResumo>;
+  mfaVerified?: boolean;
   onRefresh: () => Promise<void>;
+  onOpenClientDrawer: (clienteId: string, tab?: DrawerTab) => void;
 }
 
 export function ComercialTab({
   atendimentos,
+  atendentes,
   clockOffsetMs,
-  nowMs,
+  sensiveisMap,
+  mfaVerified = false,
   onRefresh,
+  onOpenClientDrawer,
 }: ComercialTabProps) {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  async function copyValue(value: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1600);
+    } catch {
+      // Clipboard indisponivel
+    }
+  }
   const [mesaFiltro, setMesaFiltro] = useState<"todas" | MesaAtendimento>(
     "todas"
   );
   const [pullingId, setPullingId] = useState<string | null>(null);
+  const [showAtendidos, setShowAtendidos] = useState(false);
+
+  // Redirecionamento rapido (sem puxar)
+  const [redirectOpenId, setRedirectOpenId] = useState<string | null>(null);
+  const [redirectMesa, setRedirectMesa] =
+    useState<MesaAtendimento>("consultor");
+  const [redirectAlvoId, setRedirectAlvoId] = useState<string>("");
+  const [redirecting, setRedirecting] = useState(false);
+
+  // Modal Finalizar / Encaminhar
   const [finishTarget, setFinishTarget] = useState<AtendimentoDiaDTO | null>(
     null
   );
@@ -50,20 +94,27 @@ export function ComercialTab({
   const [beneficiosAvaliados, setBeneficiosAvaliados] = useState<
     BeneficioConcreto[]
   >([]);
+  const [contratoAssinado, setContratoAssinado] = useState(false);
+  const [procuracaoAssinada, setProcuracaoAssinada] = useState(false);
+  const [senhaGovFinish, setSenhaGovFinish] = useState("");
   const [finishing, setFinishing] = useState(false);
+
   const [feedback, setFeedback] = useState<{
     tone: "success" | "error" | "warning";
     text: string;
   } | null>(null);
 
   useEffect(() => {
-    if (!finishTarget) return;
+    if (!finishTarget && !redirectOpenId) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setFinishTarget(null);
+      if (e.key === "Escape") {
+        setFinishTarget(null);
+        setRedirectOpenId(null);
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [finishTarget]);
+  }, [finishTarget, redirectOpenId]);
 
   const filtered = useMemo(() => {
     if (mesaFiltro === "todas") return atendimentos;
@@ -111,6 +162,40 @@ export function ComercialTab({
     }
   }
 
+  async function handleConfirmRedirect(item: AtendimentoDiaDTO) {
+    setRedirecting(true);
+    setFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{ error?: string }>(
+        `/api/atendimentos/${item.id}/redirecionar`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mesa_destino: redirectMesa,
+            atendente_alvo_id: redirectAlvoId || null,
+          }),
+        }
+      );
+      if (!res.ok) {
+        setFeedback({
+          tone: res.status === 409 ? "warning" : "error",
+          text: res.data?.error ?? "Nao foi possivel redirecionar o cliente.",
+        });
+        await onRefresh();
+        return;
+      }
+      setRedirectOpenId(null);
+      setFeedback({
+        tone: "success",
+        text: `${item.cliente_nome} redirecionado para ${getMesaLabel(redirectMesa)} (tempo de espera preservado).`,
+      });
+      await onRefresh();
+    } finally {
+      setRedirecting(false);
+    }
+  }
+
   async function handleFinalizar(e: FormEvent) {
     e.preventDefault();
     if (!finishTarget) return;
@@ -126,6 +211,8 @@ export function ComercialTab({
             resumo_atendimento: resumo.trim() || null,
             encaminhar_mesa: encaminharMesa || null,
             beneficios_avaliados: beneficiosAvaliados,
+            contrato_assinado: contratoAssinado ? true : null,
+            procuracao_assinada: procuracaoAssinada ? true : null,
           }),
         }
       );
@@ -134,22 +221,40 @@ export function ComercialTab({
         setFeedback({
           tone: "error",
           text:
-            res.data?.error ?? "Nao foi possivel finalizar o atendimento.",
+            res.data?.error ?? "Nao foi possivel encerrar o atendimento.",
         });
         return;
+      }
+
+      let govWarning = "";
+      if (senhaGovFinish.trim()) {
+        const govRes = await fetchJsonSafe<{ error?: string }>(
+          `/api/clientes/${finishTarget.cliente_id}/sensivel`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ senha_gov: senhaGovFinish.trim() }),
+          }
+        );
+        if (!govRes.ok) {
+          govWarning = ` (Atencao: senha Gov.br nao salva — ${govRes.data?.error ?? "verifique MFA"})`;
+        }
       }
 
       const encMsg = encaminharMesa
         ? ` e encaminhado para ${getMesaLabel(encaminharMesa)}`
         : "";
       setFeedback({
-        tone: "success",
-        text: `Atendimento de ${finishTarget.cliente_nome} finalizado${encMsg}.`,
+        tone: govWarning ? "warning" : "success",
+        text: `Atendimento de ${finishTarget.cliente_nome} encerrado${encMsg}.${govWarning}`,
       });
       setFinishTarget(null);
       setResumo("");
       setEncaminharMesa("");
       setBeneficiosAvaliados([]);
+      setContratoAssinado(false);
+      setProcuracaoAssinada(false);
+      setSenhaGovFinish("");
       await onRefresh();
     } finally {
       setFinishing(false);
@@ -167,7 +272,7 @@ export function ComercialTab({
         </Alert>
       ) : null}
 
-      {/* Filtro das 3 Mesas */}
+      {/* Filtro das 3 Mesas (Comercial | Administradora Principal | Consultor Juridico) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           <button
@@ -227,134 +332,214 @@ export function ComercialTab({
         </Button>
       </div>
 
-      {/* 3 Colunas Amplas: Aguardando | Em Atendimento | Atendido Hoje */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        {/* Coluna 1: Aguardando */}
-        <Card className="flex flex-col p-4">
+      {/* Blocos Empilhados: 1. Em Atendimento -> 2. Aguardando -> 3. Atendido Hoje (colapsavel) */}
+      <div className="space-y-5">
+        {/* Bloco 1: Em Atendimento */}
+        <Card className="p-4">
           <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              Aguardando Atendimento
-            </h3>
-            <Badge tone="warning">{aguardando.length}</Badge>
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Em Atendimento
+              </h3>
+              <p className="text-xs text-[var(--text-muted)]">
+                Clientes sendo atendidos neste momento com cronometro de
+                duracao.
+              </p>
+            </div>
+            <Badge tone="brand">{emAtendimento.length}</Badge>
           </div>
 
-          <div className="mt-3 space-y-3">
-            {aguardando.length === 0 ? (
-              <p className="py-8 text-center text-xs text-[var(--text-muted)]">
-                Fila vazia para esta selecao.
-              </p>
-            ) : (
-              aguardando.map((item) => {
-                const waitMs =
-                  nowMs + clockOffsetMs - Date.parse(item.chegou_em);
-                const waitMin = waitMs / 60000;
-                const timerTone =
-                  waitMin >= 30
-                    ? "danger"
-                    : waitMin >= 15
-                      ? "warning"
-                      : "neutral";
+          {emAtendimento.length === 0 ? (
+            <p className="py-5 text-center text-xs text-[var(--text-muted)]">
+              Nenhum cliente em atendimento agora.
+            </p>
+          ) : (
+            <div className="mt-3 divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--brand-primary)]/35 bg-[var(--brand-soft)]/25">
+              {emAtendimento.map((item) => {
+                const startIso = item.iniciou_atendimento_em ?? item.chegou_em;
+                const idade = calculateAgeFromIsoDate(
+                  item.cliente_data_nascimento
+                );
+                const hasObs = Boolean(item.observacao_recepcao?.trim());
+                const sens = sensiveisMap?.[item.cliente_id];
+                const cpfDisplay = sens?.cpf ?? item.cliente_cpf_mascarado;
+                const nomeKey = `em:${item.id}:nome`;
+                const cpfKey = `em:${item.id}:cpf`;
+                const govKey = `em:${item.id}:gov`;
 
                 return (
                   <div
                     key={item.id}
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-3.5"
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-semibold text-[var(--text-primary)]">
-                        {item.cliente_nome}
-                      </p>
-                      <Badge tone={timerTone}>
-                        {formatDurationMs(waitMs)}
-                      </Badge>
-                    </div>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                      {item.cliente_cpf_mascarado} ·{" "}
-                      {getMesaLabel(item.mesa_destino)}
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {item.beneficio_foco ||
-                      item.cliente_beneficio_interesse ? (
+                    <div className="min-w-[260px] flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="relative inline-block">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyValue(item.cliente_nome, nomeKey)
+                            }
+                            title="Clique para copiar o nome"
+                            className="text-left font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
+                          >
+                            {item.cliente_nome}
+                          </button>
+                          {copiedKey === nomeKey ? (
+                            <span
+                              role="status"
+                              className="pointer-events-none absolute -top-7 left-0 z-30 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                            >
+                              Copiado!
+                            </span>
+                          ) : null}
+                        </span>
+                        {idade !== null ? (
+                          <span className="text-xs text-[var(--text-muted)]">
+                            ({idade} anos)
+                          </span>
+                        ) : null}
                         <Badge tone="brand">
                           {getBeneficioShortLabel(
                             item.beneficio_foco ??
                               item.cliente_beneficio_interesse
                           )}
                         </Badge>
-                      ) : null}
-                    </div>
-                    {item.observacao_recepcao ? (
-                      <div className="mt-2 rounded-md bg-[var(--surface-card)] px-2.5 py-1.5">
-                        <RichMessageContent content={item.observacao_recepcao} />
+                        {item.cliente_contrato_assinado ? (
+                          <Badge tone="success">Contrato</Badge>
+                        ) : null}
+                        {item.cliente_procuracao_assinada ? (
+                          <Badge tone="success">Procuracao</Badge>
+                        ) : null}
                       </div>
-                    ) : null}
-                    <div className="mt-3 flex justify-end">
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
+                        <span className="relative inline-flex items-center gap-1">
+                          <span>CPF:</span>
+                          {sens?.cpf ? (
+                            <button
+                              type="button"
+                              onClick={() => void copyValue(sens.cpf, cpfKey)}
+                              title="Clique para copiar o CPF"
+                              className="font-mono text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
+                            >
+                              {cpfDisplay}
+                            </button>
+                          ) : (
+                            <span className="font-mono text-[var(--text-primary)]">
+                              {cpfDisplay}
+                            </span>
+                          )}
+                          {copiedKey === cpfKey ? (
+                            <span
+                              role="status"
+                              className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                            >
+                              Copiado!
+                            </span>
+                          ) : null}
+                        </span>
+
+                        <span className="relative inline-flex items-center gap-1">
+                          <span>Gov.br:</span>
+                          {mfaVerified ? (
+                            sens?.pode_ver_senha_gov ? (
+                              sens.senha_gov ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void copyValue(sens.senha_gov!, govKey)
+                                    }
+                                    title="Clique para copiar a senha Gov.br"
+                                    className="font-mono text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
+                                  >
+                                    {sens.senha_gov}
+                                  </button>
+                                  {copiedKey === govKey ? (
+                                    <span
+                                      role="status"
+                                      className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                                    >
+                                      Copiado!
+                                    </span>
+                                  ) : null}
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenClientDrawer(item.cliente_id, "ficha")
+                                  }
+                                  className="text-[var(--brand-text)] hover:underline"
+                                >
+                                  + Cadastrar
+                                </button>
+                              )
+                            ) : (
+                              <span>Restrito</span>
+                            )
+                          ) : (
+                            <span>••••••••</span>
+                          )}
+                        </span>
+
+                        {item.cliente_telefone ? (
+                          <span>
+                            Tel: {formatPhoneInput(item.cliente_telefone)}
+                          </span>
+                        ) : null}
+                        {item.cliente_indicador_nome ? (
+                          <span>Ind.: {item.cliente_indicador_nome}</span>
+                        ) : null}
+                        <span>
+                          {getMesaLabel(item.mesa_destino)} · Atendente:{" "}
+                          <strong className="text-[var(--text-primary)]">
+                            {item.atendente_nome ?? "-"}
+                          </strong>
+                          {item.atendente_cargo
+                            ? ` (${item.atendente_cargo})`
+                            : ""}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <LiveTimer
+                        sinceIso={startIso}
+                        clockOffsetMs={clockOffsetMs}
+                        prefix="Duracao: "
+                        mode="duration"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenClientDrawer(item.cliente_id, "mensagens")
+                        }
+                        title="Abrir atualizacoes, arquivos e ficha do cliente"
+                        className={`relative rounded-lg border p-1.5 transition ${
+                          hasObs
+                            ? "border-[var(--brand-primary)]/50 bg-[var(--brand-soft)] text-[var(--brand-text)] hover:bg-[var(--brand-primary)] hover:text-white"
+                            : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)]"
+                        }`}
+                      >
+                        <IconMessageSquare className="h-4 w-4" />
+                        {hasObs ? (
+                          <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
+                        ) : null}
+                      </button>
                       <Button
                         type="button"
+                        variant="secondary"
                         size="sm"
-                        disabled={pullingId === item.id}
-                        onClick={() => void handlePuxar(item)}
+                        title="Abrir cofre CPF e Senha Gov.br"
+                        onClick={() =>
+                          onOpenClientDrawer(item.cliente_id, "ficha")
+                        }
                       >
-                        {pullingId === item.id
-                          ? "Puxando..."
-                          : "Puxar atendimento"}
+                        <IconLock className="h-3.5 w-3.5" />
+                        Gov.br
                       </Button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </Card>
-
-        {/* Coluna 2: Em Atendimento */}
-        <Card className="flex flex-col p-4">
-          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              Em Atendimento
-            </h3>
-            <Badge tone="brand">{emAtendimento.length}</Badge>
-          </div>
-
-          <div className="mt-3 space-y-3">
-            {emAtendimento.length === 0 ? (
-              <p className="py-8 text-center text-xs text-[var(--text-muted)]">
-                Nenhum cliente em atendimento agora.
-              </p>
-            ) : (
-              emAtendimento.map((item) => {
-                const startMs = item.iniciou_atendimento_em
-                  ? Date.parse(item.iniciou_atendimento_em)
-                  : Date.parse(item.chegou_em);
-                const durMs = nowMs + clockOffsetMs - startMs;
-                const isOver2h = durMs >= 2 * 60 * 60 * 1000;
-
-                return (
-                  <div
-                    key={item.id}
-                    className="rounded-xl border border-[var(--brand-primary)]/40 bg-[var(--brand-soft)]/40 p-3.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-semibold text-[var(--text-primary)]">
-                        {item.cliente_nome}
-                      </p>
-                      <Badge tone={isOver2h ? "danger" : "brand"}>
-                        Duracao: {formatDurationMs(durMs)}
-                      </Badge>
-                    </div>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                      {getMesaLabel(item.mesa_destino)} · Atendente:{" "}
-                      <strong className="text-[var(--text-primary)]">
-                        {item.atendente_nome ?? "-"}
-                      </strong>
-                    </p>
-                    {isOver2h ? (
-                      <p className="mt-1.5 text-[11px] font-medium text-red-600 dark:text-red-400">
-                        Atendimento aberto ha mais de 2h. Lembre-se de
-                        finalizar.
-                      </p>
-                    ) : null}
-                    <div className="mt-3 flex justify-end">
                       <Button
                         type="button"
                         size="sm"
@@ -362,83 +547,427 @@ export function ComercialTab({
                           setFinishTarget(item);
                           setResumo("");
                           setEncaminharMesa("");
+                          setSenhaGovFinish("");
                           const pre =
                             item.beneficio_foco &&
                             item.beneficio_foco !== "avaliar"
                               ? [item.beneficio_foco as BeneficioConcreto]
                               : [];
                           setBeneficiosAvaliados(pre);
+                          setContratoAssinado(
+                            Boolean(item.cliente_contrato_assinado)
+                          );
+                          setProcuracaoAssinada(
+                            Boolean(item.cliente_procuracao_assinada)
+                          );
                         }}
                       >
-                        Finalizar / Encaminhar
+                        Encerrar / Encaminhar
                       </Button>
                     </div>
                   </div>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          )}
         </Card>
 
-        {/* Coluna 3: Atendido Hoje */}
-        <Card className="flex flex-col p-4">
+        {/* Bloco 2: Aguardando Atendimento */}
+        <Card className="p-4">
           <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              Atendido Hoje
-            </h3>
-            <Badge tone="success">{atendidos.length}</Badge>
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Aguardando Atendimento
+              </h3>
+              <p className="text-xs text-[var(--text-muted)]">
+                Puxe para iniciar ou redirecione diretamente para outra mesa /
+                colaborador sem iniciar o atendimento.
+              </p>
+            </div>
+            <Badge tone="warning">{aguardando.length}</Badge>
           </div>
 
-          <div className="mt-3 space-y-3">
-            {atendidos.length === 0 ? (
-              <p className="py-8 text-center text-xs text-[var(--text-muted)]">
-                Nenhum atendimento finalizado hoje.
-              </p>
-            ) : (
-              atendidos.map((item) => {
-                const durMs =
-                  item.iniciou_atendimento_em && item.finalizou_atendimento_em
-                    ? Date.parse(item.finalizou_atendimento_em) -
-                      Date.parse(item.iniciou_atendimento_em)
-                    : 0;
-                const waitMs = item.iniciou_atendimento_em
-                  ? Date.parse(item.iniciou_atendimento_em) -
-                    Date.parse(item.chegou_em)
-                  : 0;
+          {aguardando.length === 0 ? (
+            <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+              Fila vazia para esta selecao.
+            </p>
+          ) : (
+            <div className="mt-3 divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)]">
+              {aguardando.map((item, idx) => {
+                const idade = calculateAgeFromIsoDate(
+                  item.cliente_data_nascimento
+                );
+                const hasObs = Boolean(item.observacao_recepcao?.trim());
+                const isRedirectOpen = redirectOpenId === item.id;
+                const sens = sensiveisMap?.[item.cliente_id];
+                const cpfDisplay = sens?.cpf ?? item.cliente_cpf_mascarado;
+                const nomeKey = `ag:${item.id}:nome`;
+                const cpfKey = `ag:${item.id}:cpf`;
+                const govKey = `ag:${item.id}:gov`;
 
                 return (
-                  <div
-                    key={item.id}
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/30 p-3.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-semibold text-[var(--text-primary)]">
-                        {item.cliente_nome}
-                      </p>
-                      <Badge tone="success">Concluido</Badge>
+                  <div key={item.id} className="px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                      <div className="min-w-[260px] flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-[var(--text-muted)]">
+                            #{idx + 1}
+                          </span>
+                          <span className="relative inline-block">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyValue(item.cliente_nome, nomeKey)
+                              }
+                              title="Clique para copiar o nome"
+                              className="text-left font-semibold text-[var(--text-primary)] transition hover:text-[var(--brand-text)]"
+                            >
+                              {item.cliente_nome}
+                            </button>
+                            {copiedKey === nomeKey ? (
+                              <span
+                                role="status"
+                                className="pointer-events-none absolute -top-7 left-0 z-30 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                              >
+                                Copiado!
+                              </span>
+                            ) : null}
+                          </span>
+                          {idade !== null ? (
+                            <span className="text-xs text-[var(--text-muted)]">
+                              ({idade} anos)
+                            </span>
+                          ) : null}
+                          <Badge tone="neutral">
+                            {getMesaLabel(item.mesa_destino)}
+                          </Badge>
+                          <Badge tone="brand">
+                            {getBeneficioShortLabel(
+                              item.beneficio_foco ??
+                                item.cliente_beneficio_interesse
+                            )}
+                          </Badge>
+                          {item.cliente_contrato_assinado ? (
+                            <Badge tone="success">Contrato</Badge>
+                          ) : null}
+                          {item.cliente_procuracao_assinada ? (
+                            <Badge tone="success">Procuracao</Badge>
+                          ) : null}
+                          {item.atendente_alvo_nome ? (
+                            <Badge tone="warning">
+                              Alvo: {item.atendente_alvo_nome}
+                              {item.atendente_alvo_cargo
+                                ? ` (${item.atendente_alvo_cargo})`
+                                : ""}
+                            </Badge>
+                          ) : null}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
+                          <span className="relative inline-flex items-center gap-1">
+                            <span>CPF:</span>
+                            {sens?.cpf ? (
+                              <button
+                                type="button"
+                                onClick={() => void copyValue(sens.cpf, cpfKey)}
+                                title="Clique para copiar o CPF"
+                                className="font-mono text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
+                              >
+                                {cpfDisplay}
+                              </button>
+                            ) : (
+                              <span className="font-mono text-[var(--text-primary)]">
+                                {cpfDisplay}
+                              </span>
+                            )}
+                            {copiedKey === cpfKey ? (
+                              <span
+                                role="status"
+                                className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                              >
+                                Copiado!
+                              </span>
+                            ) : null}
+                          </span>
+
+                          <span className="relative inline-flex items-center gap-1">
+                            <span>Gov.br:</span>
+                            {mfaVerified ? (
+                              sens?.pode_ver_senha_gov ? (
+                                sens.senha_gov ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void copyValue(sens.senha_gov!, govKey)
+                                      }
+                                      title="Clique para copiar a senha Gov.br"
+                                      className="font-mono text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
+                                    >
+                                      {sens.senha_gov}
+                                    </button>
+                                    {copiedKey === govKey ? (
+                                      <span
+                                        role="status"
+                                        className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md"
+                                      >
+                                        Copiado!
+                                      </span>
+                                    ) : null}
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenClientDrawer(
+                                        item.cliente_id,
+                                        "ficha"
+                                      )
+                                    }
+                                    className="text-[var(--brand-text)] hover:underline"
+                                  >
+                                    + Cadastrar
+                                  </button>
+                                )
+                              ) : (
+                                <span>Restrito</span>
+                              )
+                            ) : (
+                              <span>••••••••</span>
+                            )}
+                          </span>
+
+                          {item.cliente_telefone ? (
+                            <span>
+                              Tel: {formatPhoneInput(item.cliente_telefone)}
+                            </span>
+                          ) : null}
+                          {item.cliente_indicador_nome ? (
+                            <span>Ind.: {item.cliente_indicador_nome}</span>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <LiveTimer
+                          sinceIso={item.chegou_em}
+                          clockOffsetMs={clockOffsetMs}
+                          prefix="Espera: "
+                          mode="wait"
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenClientDrawer(item.cliente_id, "mensagens")
+                          }
+                          title="Abrir atualizacoes, arquivos e ficha do cliente"
+                          className={`relative rounded-lg border p-1.5 transition ${
+                            hasObs
+                              ? "border-[var(--brand-primary)]/50 bg-[var(--brand-soft)] text-[var(--brand-text)] hover:bg-[var(--brand-primary)] hover:text-white"
+                              : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)]"
+                          }`}
+                        >
+                          <IconMessageSquare className="h-4 w-4" />
+                          {hasObs ? (
+                            <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
+                          ) : null}
+                        </button>
+
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            if (isRedirectOpen) {
+                              setRedirectOpenId(null);
+                            } else {
+                              setRedirectOpenId(item.id);
+                              setRedirectMesa(item.mesa_destino);
+                              setRedirectAlvoId(item.atendente_alvo_id ?? "");
+                            }
+                          }}
+                        >
+                          <IconArrowRightLeft className="h-3.5 w-3.5" />
+                          Redirecionar
+                        </Button>
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={pullingId === item.id}
+                          onClick={() => void handlePuxar(item)}
+                        >
+                          {pullingId === item.id
+                            ? "Puxando..."
+                            : "Puxar atendimento"}
+                        </Button>
+                      </div>
                     </div>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                      {getMesaLabel(item.mesa_destino)} ·{" "}
-                      {item.atendente_nome ?? "-"}
-                    </p>
-                    <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                      Espera: {formatDurationMs(waitMs)} · Duracao:{" "}
-                      {formatDurationMs(durMs)}
-                    </p>
-                    {item.resumo_atendimento ? (
-                      <div className="mt-2 rounded-md bg-[var(--surface-card)] px-2.5 py-1.5">
-                        <RichMessageContent content={item.resumo_atendimento} />
+
+                    {/* Painel rapido de redirecionamento sem puxar */}
+                    {isRedirectOpen ? (
+                      <div className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)]/60 p-3">
+                        <div className="min-w-[180px] flex-1">
+                          <FieldLabel>Nova mesa de atendimento</FieldLabel>
+                          <Select
+                            value={redirectMesa}
+                            onChange={(e) =>
+                              setRedirectMesa(e.target.value as MesaAtendimento)
+                            }
+                            className="mt-1 text-xs"
+                          >
+                            {MESAS_ATENDIMENTO.map((m) => (
+                              <option key={m.value} value={m.value}>
+                                {m.label}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div className="min-w-[220px] flex-1">
+                          <FieldLabel>
+                            Direcionar para colaborador (opcional)
+                          </FieldLabel>
+                          <Select
+                            value={redirectAlvoId}
+                            onChange={(e) => setRedirectAlvoId(e.target.value)}
+                            className="mt-1 text-xs"
+                          >
+                            <option value="">
+                              Qualquer colaborador da mesa
+                            </option>
+                            {atendentes.map((at) => (
+                              <option key={at.id} value={at.id}>
+                                {at.nome_completo}
+                                {at.cargo_nome ? ` — ${at.cargo_nome}` : ""}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setRedirectOpenId(null)}
+                          >
+                            Cancelar
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={redirecting}
+                            onClick={() => void handleConfirmRedirect(item)}
+                          >
+                            {redirecting ? "Movendo..." : "Confirmar"}
+                          </Button>
+                        </div>
                       </div>
                     ) : null}
                   </div>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          )}
+        </Card>
+
+        {/* Bloco 3: Atendido Hoje (colapsavel, recolhido por padrao) */}
+        <Card className="p-4">
+          <button
+            type="button"
+            onClick={() => setShowAtendidos((v) => !v)}
+            aria-expanded={showAtendidos}
+            className="flex w-full items-center justify-between text-left"
+          >
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Atendido Hoje
+              </h3>
+              <p className="text-xs text-[var(--text-muted)]">
+                {showAtendidos
+                  ? "Clique para recolher os atendimentos finalizados."
+                  : "Clique para expandir o historico de atendimentos finalizados hoje."}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge tone="success">{atendidos.length}</Badge>
+              <span className="text-xs font-medium text-[var(--brand-text)]">
+                {showAtendidos ? "Recolher" : "Expandir"}
+              </span>
+            </div>
+          </button>
+
+          {showAtendidos ? (
+            atendidos.length === 0 ? (
+              <p className="mt-4 py-4 text-center text-xs text-[var(--text-muted)]">
+                Nenhum atendimento finalizado hoje.
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)]">
+                {atendidos.map((item) => {
+                  const durMs =
+                    item.iniciou_atendimento_em && item.finalizou_atendimento_em
+                      ? Date.parse(item.finalizou_atendimento_em) -
+                        Date.parse(item.iniciou_atendimento_em)
+                      : 0;
+                  const waitMs = item.iniciou_atendimento_em
+                    ? Date.parse(item.iniciou_atendimento_em) -
+                      Date.parse(item.chegou_em)
+                    : 0;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                    >
+                      <div className="min-w-[220px] flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-semibold text-[var(--text-primary)]">
+                            {item.cliente_nome}
+                          </p>
+                          <Badge tone="success">Concluido</Badge>
+                          {item.cliente_contrato_assinado ? (
+                            <Badge tone="success">Contrato</Badge>
+                          ) : null}
+                          {item.cliente_procuracao_assinada ? (
+                            <Badge tone="success">Procuracao</Badge>
+                          ) : null}
+                        </div>
+                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                          {getMesaLabel(item.mesa_destino)} ·{" "}
+                          {item.atendente_nome ?? "-"}
+                          {item.atendente_cargo
+                            ? ` (${item.atendente_cargo})`
+                            : ""}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                        <span>
+                          Espera: {formatDurationMs(waitMs)} · Duracao:{" "}
+                          {formatDurationMs(durMs)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenClientDrawer(item.cliente_id, "mensagens")
+                          }
+                          title="Abrir atualizacoes e ficha do cliente"
+                          className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)]"
+                        >
+                          <IconMessageSquare className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : null}
         </Card>
       </div>
 
-      {/* Modal Finalizar / Encaminhar */}
+      {/* Modal Encerrar / Encaminhar */}
       {finishTarget ? (
         <div
           role="dialog"
@@ -446,12 +975,12 @@ export function ComercialTab({
           aria-labelledby="finish-dialog-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
         >
-          <Card className="w-full max-w-lg p-6">
+          <Card className="max-h-[90vh] w-full max-w-lg overflow-y-auto p-6">
             <h3
               id="finish-dialog-title"
               className="text-base font-semibold text-[var(--text-primary)]"
             >
-              Finalizar atendimento
+              Encerrar Atendimento
             </h3>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
               Cliente: <strong>{finishTarget.cliente_nome}</strong> (
@@ -491,6 +1020,49 @@ export function ComercialTab({
                 </div>
               </div>
 
+              {/* Assinatura de Contrato e Procuracao (2 checkboxes independentes) */}
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-3">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  Documentacao assinada (sera registrada na ficha do cliente)
+                </p>
+                <div className="mt-2 flex flex-wrap gap-5 text-xs text-[var(--text-secondary)]">
+                  <label className="inline-flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={contratoAssinado}
+                      onChange={(e) => setContratoAssinado(e.target.checked)}
+                      className="h-4 w-4 rounded border-[var(--border-strong)]"
+                    />
+                    <span>Assinatura de Contrato</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={procuracaoAssinada}
+                      onChange={(e) => setProcuracaoAssinada(e.target.checked)}
+                      className="h-4 w-4 rounded border-[var(--border-strong)]"
+                    />
+                    <span>Assinatura de Procuracao</span>
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <FieldLabel htmlFor="finish-gov-senha">
+                  Registrar / atualizar Senha Gov.br do cliente (opcional —
+                  requer MFA)
+                </FieldLabel>
+                <Input
+                  id="finish-gov-senha"
+                  type="password"
+                  autoComplete="new-password"
+                  value={senhaGovFinish}
+                  onChange={(e) => setSenhaGovFinish(e.target.value)}
+                  placeholder="Deixe em branco para nao alterar..."
+                  className="mt-1"
+                />
+              </div>
+
               <div>
                 <FieldLabel htmlFor="finish-resumo">
                   Resumo do atendimento (opcional)
@@ -516,7 +1088,7 @@ export function ComercialTab({
                   onChange={(e) => setEncaminharMesa(e.target.value)}
                   className="mt-1"
                 >
-                  <option value="">Nao encaminhar (encerrar visita)</option>
+                  <option value="">Encerrar Atendimento</option>
                   {MESAS_ATENDIMENTO.filter(
                     (m) => m.value !== finishTarget.mesa_destino
                   ).map((m) => (
@@ -539,8 +1111,8 @@ export function ComercialTab({
                   {finishing
                     ? "Salvando..."
                     : encaminharMesa
-                      ? "Finalizar e encaminhar"
-                      : "Finalizar atendimento"}
+                      ? "Encerrar e encaminhar"
+                      : "Encerrar Atendimento"}
                 </Button>
               </div>
             </form>

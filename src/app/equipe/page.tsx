@@ -13,6 +13,12 @@ import {
   Select,
 } from "@/shared/ui/primitives";
 
+import {
+  MESAS_ATENDIMENTO,
+  type MesaAtendimento,
+} from "@/shared/previdenciario";
+import type { CargoEscritorioDTO } from "@/modules/cargos/repository";
+
 type Papel = "admin" | "advogado" | "analista" | "atendimento" | "estagiario";
 
 interface ColaboradorItem {
@@ -21,6 +27,7 @@ interface ColaboradorItem {
   email: string;
   papel: Papel;
   status: "ativo" | "inativo";
+  cargo_funcao_id?: string | null;
   criado_em: string;
   desativado_em: string | null;
 }
@@ -121,6 +128,10 @@ export default function EquipePage() {
   const [statusFilter, setStatusFilter] = useState<"ativo" | "inativo">(
     "ativo"
   );
+  const [cargos, setCargos] = useState<CargoEscritorioDTO[]>([]);
+  const [novoCargoNome, setNovoCargoNome] = useState("");
+  const [novoCargoMesa, setNovoCargoMesa] = useState<string>("consultor");
+  const [criandoCargo, setCriandoCargo] = useState(false);
 
   useEffect(() => {
     if (!offboardTarget) return;
@@ -147,9 +158,24 @@ export default function EquipePage() {
     setLoading(false);
   }, []);
 
+  const loadCargos = useCallback(async () => {
+    const res = await fetchJsonSafe<{ cargos?: CargoEscritorioDTO[] }>(
+      "/api/cargos",
+      { cache: "no-store" }
+    );
+    if (res.ok && res.data?.cargos) {
+      setCargos(res.data.cargos);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
-    void queryEquipe().then((result) => {
+    void Promise.all([
+      queryEquipe(),
+      fetchJsonSafe<{ cargos?: CargoEscritorioDTO[] }>("/api/cargos", {
+        cache: "no-store",
+      }),
+    ]).then(([result, cargosRes]) => {
       if (!active) return;
       if (result.kind === "error") {
         setErrorState(result.errorState);
@@ -157,6 +183,9 @@ export default function EquipePage() {
       } else {
         setErrorState(null);
         setColaboradores(result.colaboradores);
+      }
+      if (cargosRes.ok && cargosRes.data?.cargos) {
+        setCargos(cargosRes.data.cargos);
       }
       setLoading(false);
     });
@@ -239,6 +268,67 @@ export default function EquipePage() {
         tone: "error",
         text: "Erro de rede ao atualizar papel.",
       });
+    } finally {
+      setUpdatingId(null);
+    }
+  }
+
+  async function handleCreateCargo(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (novoCargoNome.trim().length < 2) return;
+    setCriandoCargo(true);
+    setFeedback(null);
+    try {
+      const res = await fetchJsonSafe<ApiErrorPayload>("/api/cargos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nome: novoCargoNome.trim(),
+          mesa_padrao: (novoCargoMesa || null) as MesaAtendimento | null,
+        }),
+      });
+      if (!res.ok) {
+        setFeedback({
+          tone: "error",
+          text: formatApiError("Falha ao cadastrar cargo.", res.data),
+        });
+        return;
+      }
+      setNovoCargoNome("");
+      setFeedback({
+        tone: "info",
+        text: "Novo cargo operacional cadastrado com sucesso.",
+      });
+      await loadCargos();
+    } finally {
+      setCriandoCargo(false);
+    }
+  }
+
+  async function handleCargoChange(colaboradorId: string, cargoId: string) {
+    setUpdatingId(colaboradorId);
+    setFeedback(null);
+    try {
+      const res = await fetchJsonSafe<ApiErrorPayload>(
+        `/api/colaboradores/${colaboradorId}/cargo`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cargo_funcao_id: cargoId || null }),
+        }
+      );
+      if (!res.ok) {
+        setFeedback({
+          tone: "error",
+          text: formatApiError("Falha ao atualizar cargo.", res.data),
+        });
+        return;
+      }
+      setFeedback({
+        tone: "info",
+        text: "Cargo operacional do colaborador atualizado.",
+      });
+      await loadEquipe();
     } finally {
       setUpdatingId(null);
     }
@@ -383,6 +473,43 @@ export default function EquipePage() {
             </form>
           </Card>
 
+          <Card className="p-5">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Cargos Operacionais do Escritorio
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Cadastre funcoes (ex: Consultor Previdenciario, Auxiliar
+              Judiciario) vinculadas as mesas de atendimento.
+            </p>
+            <form
+              onSubmit={handleCreateCargo}
+              className="mt-3 grid gap-3 sm:grid-cols-3"
+            >
+              <Input
+                type="text"
+                required
+                minLength={2}
+                value={novoCargoNome}
+                onChange={(e) => setNovoCargoNome(e.target.value)}
+                placeholder="Ex: Auxiliar Judiciario"
+              />
+              <Select
+                value={novoCargoMesa}
+                onChange={(e) => setNovoCargoMesa(e.target.value)}
+              >
+                <option value="">Sem mesa padrao</option>
+                {MESAS_ATENDIMENTO.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    Mesa: {m.label}
+                  </option>
+                ))}
+              </Select>
+              <Button type="submit" variant="secondary" disabled={criandoCargo}>
+                {criandoCargo ? "Salvando..." : "+ Adicionar cargo"}
+              </Button>
+            </form>
+          </Card>
+
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
               <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-0.5 text-xs">
@@ -425,6 +552,7 @@ export default function EquipePage() {
                     <th className="px-4 py-3">Colaborador</th>
                     <th className="px-4 py-3">E-mail</th>
                     <th className="px-4 py-3">Papel</th>
+                    <th className="px-4 py-3">Cargo Operacional</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3 text-right">Acoes</th>
                   </tr>
@@ -461,6 +589,26 @@ export default function EquipePage() {
                           {PAPEIS.map((papel) => (
                             <option key={papel} value={papel}>
                               {papel}
+                            </option>
+                          ))}
+                        </Select>
+                      </td>
+                      <td className="px-4 py-3">
+                        <Select
+                          aria-label={`Cargo operacional de ${item.nome_completo}`}
+                          value={item.cargo_funcao_id ?? ""}
+                          disabled={
+                            item.status !== "ativo" || updatingId === item.id
+                          }
+                          onChange={(e) =>
+                            void handleCargoChange(item.id, e.target.value)
+                          }
+                          className="py-1 text-xs"
+                        >
+                          <option value="">Sem cargo definido</option>
+                          {cargos.map((cg) => (
+                            <option key={cg.id} value={cg.id}>
+                              {cg.nome}
                             </option>
                           ))}
                         </Select>

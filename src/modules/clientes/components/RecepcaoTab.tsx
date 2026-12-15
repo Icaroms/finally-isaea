@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_PREVIDENCIARIOS,
+  calculateAgeFromIsoDate,
   formatCpfInput,
-  formatDurationMs,
   formatPhoneInput,
   getBeneficioShortLabel,
   getMesaLabel,
@@ -20,10 +20,10 @@ import {
   type TelefoneAdicional,
   type TelefoneTipo,
 } from "@/shared/previdenciario";
-import {
-  RichMessageContent,
-  RichMessageEditor,
-} from "@/modules/clientes/components/RichMessageBox";
+import { IconMessageSquare } from "@/shared/ui/icons";
+import { RichMessageEditor } from "@/modules/clientes/components/RichMessageBox";
+import { LiveTimer } from "@/modules/clientes/components/LiveTimer";
+import type { DrawerTab } from "@/modules/clientes/components/ClientDossierDrawer";
 import {
   Alert,
   Badge,
@@ -41,20 +41,22 @@ interface RecepcaoTabProps {
   atendimentos: AtendimentoDiaDTO[];
   indicadores: IndicadorDTO[];
   clockOffsetMs: number;
-  nowMs: number;
+  cpfMap?: Record<string, string>;
   onRefreshAtendimentos: () => Promise<void>;
   onRefreshIndicadores: () => Promise<void>;
   onGoToComercial: () => void;
+  onOpenClientDrawer: (clienteId: string, tab?: DrawerTab) => void;
 }
 
 export function RecepcaoTab({
   atendimentos,
   indicadores,
   clockOffsetMs,
-  nowMs,
+  cpfMap,
   onRefreshAtendimentos,
   onRefreshIndicadores,
   onGoToComercial,
+  onOpenClientDrawer,
 }: RecepcaoTabProps) {
   // Busca rapida (cliente ja cadastrado)
   const [searchTerm, setSearchTerm] = useState("");
@@ -92,7 +94,9 @@ export function RecepcaoTab({
   const [showNovoIndicador, setShowNovoIndicador] = useState(false);
   const [cidPrincipal, setCidPrincipal] = useState("");
   const [cidsSecundariosRaw, setCidsSecundariosRaw] = useState("");
-  const [mesaDestino, setMesaDestino] = useState<MesaAtendimento>("consultor");
+  const [mesaDestino, setMesaDestino] = useState<
+    MesaAtendimento | "apenas_registrar"
+  >("consultor");
   const [observacaoRecepcao, setObservacaoRecepcao] = useState("");
   const [submittingNew, setSubmittingNew] = useState(false);
 
@@ -104,17 +108,53 @@ export function RecepcaoTab({
   const [cancelTarget, setCancelTarget] = useState<AtendimentoDiaDTO | null>(
     null
   );
+  const [cancelTipo, setCancelTipo] = useState<
+    "engano" | "foi_embora" | "reagendou" | "desistiu" | "outro"
+  >("foi_embora");
   const [cancelMotivo, setCancelMotivo] = useState("");
   const [canceling, setCanceling] = useState(false);
 
   useEffect(() => {
     if (!cancelTarget) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setCancelTarget(null);
+      if (e.key === "Escape") {
+        setCancelTarget(null);
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cancelTarget]);
+
+  useEffect(() => {
+    const term = searchTerm.trim();
+    if (term.length < 2) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setSearching(true);
+      setSearchTouched(true);
+      const qs = new URLSearchParams({ q: term, limit: "10" });
+      void fetchJsonSafe<{
+        clientes?: ClientePublicDTO[];
+        error?: string;
+      }>(`/api/clientes/carteira?${qs.toString()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      }).then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.ok) {
+          setSearchResults(res.data?.clientes ?? []);
+        }
+        setSearching(false);
+      });
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchTerm]);
 
   const sugestaoIdade = useMemo(
     () => suggestBeneficiosByBirthDate(dataNascimento),
@@ -201,7 +241,10 @@ export function RecepcaoTab({
       });
       setSelectedExisting(null);
       setQuickObs("");
-      setQuickBeneficio("");
+      setQuickBeneficio("avaliar");
+      setSearchTerm("");
+      setSearchResults([]);
+      setSearchTouched(false);
       await onRefreshAtendimentos();
     } finally {
       setCheckingIn(false);
@@ -295,32 +338,39 @@ export function RecepcaoTab({
 
       const created = createRes.data.cliente;
 
-      const filaRes = await fetchJsonSafe<{ error?: string }>(
-        "/api/atendimentos",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            cliente_id: created.id,
-            mesa_destino: mesaDestino,
-            beneficio_foco: (beneficio || null) as BeneficioPrevidenciario | null,
-            observacao_recepcao: observacaoRecepcao.trim() || null,
-          }),
-        }
-      );
-
-      if (!filaRes.ok) {
+      if (mesaDestino === "apenas_registrar") {
         setFeedback({
-          tone: "info",
-          text: `Cliente ${created.nome_completo} cadastrado, mas houve erro ao incluir na fila: ${filaRes.data?.error ?? "tente novamente pela busca"}.`,
+          tone: "success",
+          text: `Cliente ${created.nome_completo} registrado na base de clientes (sem fila de atendimento).`,
         });
-        return;
-      }
+      } else {
+        const filaRes = await fetchJsonSafe<{ error?: string }>(
+          "/api/atendimentos",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              cliente_id: created.id,
+              mesa_destino: mesaDestino,
+              beneficio_foco: (beneficio || null) as BeneficioPrevidenciario | null,
+              observacao_recepcao: observacaoRecepcao.trim() || null,
+            }),
+          }
+        );
 
-      setFeedback({
-        tone: "success",
-        text: `Cliente ${created.nome_completo} cadastrado e enviado para a fila de ${getMesaLabel(mesaDestino)}.`,
-      });
+        if (!filaRes.ok) {
+          setFeedback({
+            tone: "info",
+            text: `Cliente ${created.nome_completo} cadastrado, mas houve erro ao incluir na fila: ${filaRes.data?.error ?? "tente novamente pela busca"}.`,
+          });
+          return;
+        }
+
+        setFeedback({
+          tone: "success",
+          text: `Cliente ${created.nome_completo} cadastrado e enviado para a fila de ${getMesaLabel(mesaDestino)}.`,
+        });
+      }
       setNome("");
       setCpf("");
       setDataNascimento("");
@@ -347,6 +397,29 @@ export function RecepcaoTab({
   async function handleConfirmCancel(e: FormEvent) {
     e.preventDefault();
     if (!cancelTarget) return;
+
+    const isEngano = cancelTipo === "engano";
+    const motivoLimpo = cancelMotivo.trim();
+    if (!isEngano && motivoLimpo.length < 3) {
+      setFeedback({
+        tone: "error",
+        text: "Informe o motivo da saida (minimo de 3 caracteres).",
+      });
+      return;
+    }
+
+    const labelByTipo: Record<typeof cancelTipo, string> = {
+      engano: "Colocado por engano na fila",
+      foi_embora: "Cliente foi embora / saiu antes do atendimento",
+      reagendou: "Cliente reagendou / retornara outro dia",
+      desistiu: "Cliente desistiu do atendimento",
+      outro: "Removido da fila",
+    };
+
+    const motivoFinal = isEngano
+      ? labelByTipo.engano
+      : `${labelByTipo[cancelTipo]}: ${motivoLimpo}`;
+
     setCanceling(true);
     setFeedback(null);
     try {
@@ -355,7 +428,7 @@ export function RecepcaoTab({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ motivo: cancelMotivo.trim() }),
+          body: JSON.stringify({ motivo: motivoFinal }),
         }
       );
       if (!res.ok) {
@@ -365,11 +438,29 @@ export function RecepcaoTab({
         });
         return;
       }
+
+      // Quando nao for "por engano", registra o motivo na timeline de registros do cliente
+      if (!isEngano) {
+        await fetchJsonSafe(`/api/clientes/${cancelTarget.cliente_id}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mensagem: `[Recepcao] ${motivoFinal}`,
+            tipo_evento: "atendimento_cliente",
+            tag_atendimento: "geral",
+            fixada: false,
+          }),
+        });
+      }
+
       setCancelTarget(null);
+      setCancelTipo("foi_embora");
       setCancelMotivo("");
       setFeedback({
         tone: "info",
-        text: `Atendimento de ${cancelTarget.cliente_nome} removido da fila.`,
+        text: isEngano
+          ? `${cancelTarget.cliente_nome} removido da fila (sem registro no historico).`
+          : `${cancelTarget.cliente_nome} removido da fila e motivo registrado no historico.`,
       });
       await onRefreshAtendimentos();
     } finally {
@@ -388,9 +479,9 @@ export function RecepcaoTab({
         </Alert>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Coluna esquerda: Busca rapida + Cadastro */}
-        <div className="space-y-5 lg:col-span-7">
+      <div className="space-y-5">
+        {/* Bloco 1 (Topo): Busca rapida + Cadastro */}
+        <div className="space-y-4">
           <Card className="p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -421,8 +512,15 @@ export function RecepcaoTab({
             >
               <Input
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Digite o nome ou CPF completo (ex: 123.456.789-01)"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setSearchTerm(v);
+                  if (v.trim().length < 2) {
+                    setSearchResults([]);
+                    setSearchTouched(false);
+                  }
+                }}
+                placeholder="Digite o nome ou CPF completo (sugestoes aparecem ao digitar)..."
                 className="flex-1"
               />
               <Button type="submit" variant="secondary" disabled={searching}>
@@ -469,9 +567,15 @@ export function RecepcaoTab({
                             variant={isSelected ? "primary" : "secondary"}
                             onClick={() => {
                               setSelectedExisting(item);
-                              setQuickBeneficio(
-                                item.beneficio_interesse ?? "avaliar"
+                              const evaluated = item.beneficios_avaliados?.find(
+                                (b) => b && (b as string) !== "avaliar"
                               );
+                              const fallback =
+                                item.beneficio_interesse &&
+                                item.beneficio_interesse !== "avaliar"
+                                  ? item.beneficio_interesse
+                                  : "avaliar";
+                              setQuickBeneficio(evaluated ?? fallback);
                             }}
                           >
                             {isSelected ? "Selecionado" : "Colocar na fila"}
@@ -569,8 +673,7 @@ export function RecepcaoTab({
                 Cadastro de Novo Cliente + Entrada na Fila
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                O nome e formatado automaticamente em CAIXA ALTA e o CPF validado
-                com mascara.
+                O CPF e validado automaticamente com mascara.
               </p>
 
               <form
@@ -580,7 +683,7 @@ export function RecepcaoTab({
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="sm:col-span-2">
                     <FieldLabel htmlFor="novo-nome">
-                      Nome completo (CAIXA ALTA) *
+                      Nome completo *
                     </FieldLabel>
                     <Input
                       id="novo-nome"
@@ -806,10 +909,17 @@ export function RecepcaoTab({
                       id="novo-mesa"
                       value={mesaDestino}
                       onChange={(e) =>
-                        setMesaDestino(e.target.value as MesaAtendimento)
+                        setMesaDestino(
+                          e.target.value as
+                            | MesaAtendimento
+                            | "apenas_registrar"
+                        )
                       }
                       className="mt-1"
                     >
+                      <option value="apenas_registrar">
+                        Apenas registrar cliente (sem fila)
+                      </option>
                       {MESAS_ATENDIMENTO.map((m) => (
                         <option key={m.value} value={m.value}>
                           {m.label}
@@ -1022,8 +1132,10 @@ export function RecepcaoTab({
                   </Button>
                   <Button type="submit" disabled={submittingNew}>
                     {submittingNew
-                      ? "Cadastrando..."
-                      : "Cadastrar e colocar na fila"}
+                      ? "Salvando..."
+                      : mesaDestino === "apenas_registrar"
+                        ? "Apenas registrar cliente"
+                        : "Cadastrar e colocar na fila"}
                   </Button>
                 </div>
               </form>
@@ -1031,17 +1143,17 @@ export function RecepcaoTab({
           ) : null}
         </div>
 
-        {/* Coluna direita: Fila de espera em tempo real */}
-        <div className="lg:col-span-5">
+        {/* Bloco 2 (Abaixo, largura total): Fila de espera em tempo real */}
+        <div>
           <Card className="p-5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                   Aguardando na Recepcao ({aguardando.length})
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Ordem de chegada (FIFO). Cronometro sincronizado com o
-                  servidor.
+                  Ordem de chegada (FIFO). Clique no icone de balao para ver a
+                  observacao da recepcao.
                 </p>
               </div>
               <Button
@@ -1050,7 +1162,7 @@ export function RecepcaoTab({
                 size="sm"
                 onClick={onGoToComercial}
               >
-                Abrir Comercial
+                Abrir Atendimento
               </Button>
             </div>
 
@@ -1059,77 +1171,117 @@ export function RecepcaoTab({
                 Nenhum cliente aguardando na recepcao no momento.
               </div>
             ) : (
-              <ul className="mt-4 space-y-2.5">
+              <div className="mt-4 divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)]">
                 {aguardando.map((item, idx) => {
-                  const waitMs =
-                    nowMs + clockOffsetMs - Date.parse(item.chegou_em);
-                  const waitMin = waitMs / 60000;
-                  const timerTone =
-                    waitMin >= 30
-                      ? "danger"
-                      : waitMin >= 15
-                        ? "warning"
-                        : "neutral";
+                  const idade = calculateAgeFromIsoDate(
+                    item.cliente_data_nascimento
+                  );
+                  const hasObs = Boolean(item.observacao_recepcao?.trim());
 
                   return (
-                    <li
+                    <div
                       key={item.id}
-                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-3.5"
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm transition hover:bg-[var(--surface-muted)]/50"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-[var(--text-muted)]">
-                              #{idx + 1}
-                            </span>
-                            <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                              {item.cliente_nome}
-                            </p>
-                          </div>
-                          <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                            {item.cliente_cpf_mascarado} ·{" "}
-                            {getMesaLabel(item.mesa_destino)}
+                      <div className="min-w-[220px] flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-[var(--text-muted)]">
+                            #{idx + 1}
+                          </span>
+                          <p className="font-semibold text-[var(--text-primary)]">
+                            {item.cliente_nome}
                           </p>
+                          {idade !== null ? (
+                            <span className="text-xs text-[var(--text-muted)]">
+                              ({idade} anos)
+                            </span>
+                          ) : null}
                         </div>
-                        <Badge tone={timerTone}>
-                          Espera: {formatDurationMs(waitMs)}
-                        </Badge>
+                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                          <span className="font-mono">
+                            {cpfMap?.[item.cliente_id] ??
+                              item.cliente_cpf_mascarado}
+                          </span>
+                          {item.cliente_telefone
+                            ? ` · ${item.cliente_telefone}`
+                            : ""}
+                          {item.cliente_indicador_nome
+                            ? ` · Ind.: ${item.cliente_indicador_nome}`
+                            : ""}
+                        </p>
                       </div>
 
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap gap-1.5">
-                          {item.beneficio_foco ||
-                          item.cliente_beneficio_interesse ? (
-                            <Badge tone="brand">
-                              {getBeneficioShortLabel(
-                                item.beneficio_foco ??
-                                  item.cliente_beneficio_interesse
-                              )}
-                            </Badge>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone="neutral">
+                          {getMesaLabel(item.mesa_destino)}
+                        </Badge>
+                        {item.beneficio_foco ||
+                        item.cliente_beneficio_interesse ? (
+                          <Badge tone="brand">
+                            {getBeneficioShortLabel(
+                              item.beneficio_foco ??
+                                item.cliente_beneficio_interesse
+                            )}
+                          </Badge>
+                        ) : null}
+                        <LiveTimer
+                          sinceIso={item.chegou_em}
+                          clockOffsetMs={clockOffsetMs}
+                          prefix="Espera: "
+                          mode="wait"
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenClientDrawer(item.cliente_id, "mensagens")
+                          }
+                          title="Abrir atualizacoes, arquivos e ficha do cliente"
+                          aria-label={`Abrir atualizacoes de ${item.cliente_nome}`}
+                          className={`relative rounded-lg border p-1.5 transition ${
+                            hasObs
+                              ? "border-[var(--brand-primary)]/50 bg-[var(--brand-soft)] text-[var(--brand-text)] hover:bg-[var(--brand-primary)] hover:text-white"
+                              : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)]"
+                          }`}
+                        >
+                          <IconMessageSquare className="h-4 w-4" />
+                          {hasObs ? (
+                            <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
                           ) : null}
-                          {item.observacao_recepcao ? (
-                            <div className="mt-1 w-full rounded-md bg-[var(--surface-card)] px-2.5 py-1.5">
-                              <RichMessageContent
-                                content={item.observacao_recepcao}
-                              />
-                            </div>
-                          ) : null}
-                        </div>
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => {
                             setCancelTarget(item);
+                            setCancelTipo("foi_embora");
                             setCancelMotivo("");
                           }}
-                          className="text-[11px] font-medium text-red-600 hover:underline dark:text-red-400"
+                          title="Remover cliente da fila"
+                          aria-label={`Remover ${item.cliente_nome} da fila`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-600 transition hover:border-red-500/60 hover:bg-red-500/20 dark:text-red-400"
                         >
-                          Remover da fila
+                          <svg
+                            viewBox="0 0 20 20"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={1.75}
+                            className="h-3.5 w-3.5 shrink-0"
+                            aria-hidden="true"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M6.5 6.5l7 7m0-7l-7 7"
+                            />
+                          </svg>
+                          <span>Remover</span>
                         </button>
                       </div>
-                    </li>
+                    </div>
                   );
                 })}
-              </ul>
+              </div>
             )}
           </Card>
         </div>
@@ -1151,24 +1303,54 @@ export function RecepcaoTab({
               Remover cliente da fila
             </h3>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Cliente: <strong>{cancelTarget.cliente_nome}</strong>. O
-              cancelamento ficara registrado na trilha de auditoria.
+              Cliente: <strong>{cancelTarget.cliente_nome}</strong>.
             </p>
             <form onSubmit={handleConfirmCancel} className="mt-4 space-y-3">
               <div>
-                <FieldLabel htmlFor="cancel-motivo">
-                  Motivo do cancelamento *
+                <FieldLabel htmlFor="cancel-tipo">
+                  Situacao da remocao *
                 </FieldLabel>
-                <Input
-                  id="cancel-motivo"
-                  required
-                  minLength={3}
-                  value={cancelMotivo}
-                  onChange={(e) => setCancelMotivo(e.target.value)}
-                  placeholder="Ex: Cliente precisou sair antes do atendimento"
+                <Select
+                  id="cancel-tipo"
+                  value={cancelTipo}
+                  onChange={(e) => {
+                    const next = e.target.value as typeof cancelTipo;
+                    setCancelTipo(next);
+                    if (next === "engano") setCancelMotivo("");
+                  }}
                   className="mt-1"
-                />
+                >
+                  <option value="foi_embora">Foi embora / Saiu</option>
+                  <option value="engano">Colocado por engano (sem registro)</option>
+                  <option value="reagendou">Reagendou / Retornara outro dia</option>
+                  <option value="desistiu">Desistiu do atendimento</option>
+                  <option value="outro">Outro motivo</option>
+                </Select>
               </div>
+
+              {cancelTipo !== "engano" ? (
+                <div>
+                  <FieldLabel htmlFor="cancel-motivo">
+                    Motivo (sera salvo nos Registros do cliente) *
+                  </FieldLabel>
+                  <textarea
+                    id="cancel-motivo"
+                    required
+                    minLength={3}
+                    rows={3}
+                    value={cancelMotivo}
+                    onChange={(e) => setCancelMotivo(e.target.value)}
+                    placeholder="Ex: Cliente precisou sair por causa do horario do onibus e retorna amanha."
+                    className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/20"
+                  />
+                </div>
+              ) : (
+                <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/60 px-3 py-2 text-xs text-[var(--text-muted)]">
+                  O cliente sera apenas removido da fila de hoje, sem criar
+                  nenhum registro na timeline dele.
+                </p>
+              )}
+
               <div className="flex justify-end gap-2">
                 <Button
                   type="button"

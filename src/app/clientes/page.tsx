@@ -7,8 +7,13 @@ import { Alert, Badge } from "@/shared/ui/primitives";
 import { RecepcaoTab } from "@/modules/clientes/components/RecepcaoTab";
 import { ComercialTab } from "@/modules/clientes/components/ComercialTab";
 import { CarteiraClientesTab } from "@/modules/clientes/components/CarteiraClientesTab";
+import {
+  ClientDossierDrawer,
+  type DrawerTab,
+} from "@/modules/clientes/components/ClientDossierDrawer";
 import type { AtendimentoDiaDTO } from "@/modules/atendimentos/repository";
 import type { IndicadorDTO } from "@/modules/indicadores/repository";
+import type { AtendenteAtivoDTO } from "@/modules/cargos/repository";
 
 type ActiveTab = "recepcao" | "comercial" | "carteira";
 
@@ -16,9 +21,63 @@ export default function ClientesPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("recepcao");
   const [atendimentos, setAtendimentos] = useState<AtendimentoDiaDTO[]>([]);
   const [indicadores, setIndicadores] = useState<IndicadorDTO[]>([]);
+  const [atendentes, setAtendentes] = useState<AtendenteAtivoDTO[]>([]);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [sensiveisFilaMap, setSensiveisFilaMap] = useState<
+    Record<
+      string,
+      {
+        cpf: string;
+        possui_senha_gov: boolean;
+        pode_ver_senha_gov: boolean;
+        senha_gov: string | null;
+      }
+    >
+  >({});
+  const [filaMfaVerified, setFilaMfaVerified] = useState<boolean>(false);
+
+  // Drawer unificado de Dossie do Cliente (acessivel de Recepcao, Atendimento e Base)
+  const [drawerState, setDrawerState] = useState<{
+    clienteId: string;
+    tab: DrawerTab;
+  } | null>(null);
+  const [carteiraRefreshKey, setCarteiraRefreshKey] = useState(0);
+
+  const openClientDrawer = useCallback(
+    (clienteId: string, tab: DrawerTab = "mensagens") => {
+      setDrawerState({ clienteId, tab });
+    },
+    []
+  );
+
+  const loadCpfsFila = useCallback(async (items: AtendimentoDiaDTO[]) => {
+    const ids = Array.from(new Set(items.map((a) => a.cliente_id)));
+    if (ids.length === 0) {
+      setSensiveisFilaMap({});
+      return;
+    }
+    const res = await fetchJsonSafe<{
+      mfa_verified?: boolean;
+      items?: Record<
+        string,
+        {
+          cpf: string;
+          possui_senha_gov: boolean;
+          pode_ver_senha_gov: boolean;
+          senha_gov: string | null;
+        }
+      >;
+    }>("/api/clientes/carteira/sensiveis", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cliente_ids: ids }),
+    });
+    if (res.ok && res.data) {
+      setFilaMfaVerified(Boolean(res.data.mfa_verified));
+      setSensiveisFilaMap(res.data.items ?? {});
+    }
+  }, []);
 
   const loadAtendimentos = useCallback(async () => {
     const res = await fetchJsonSafe<{
@@ -35,14 +94,16 @@ export default function ClientesPage() {
     }
 
     setLoadError(null);
-    setAtendimentos(res.data?.atendimentos ?? []);
+    const list = res.data?.atendimentos ?? [];
+    setAtendimentos(list);
+    void loadCpfsFila(list);
     if (res.data?.server_now) {
       const serverTs = Date.parse(res.data.server_now);
       if (!Number.isNaN(serverTs)) {
         setClockOffsetMs(serverTs - Date.now());
       }
     }
-  }, []);
+  }, [loadCpfsFila]);
 
   const loadIndicadores = useCallback(async () => {
     const res = await fetchJsonSafe<{
@@ -66,10 +127,15 @@ export default function ClientesPage() {
       fetchJsonSafe<{ indicadores?: IndicadorDTO[] }>("/api/indicadores", {
         cache: "no-store",
       }),
-    ]).then(([atRes, indRes]) => {
+      fetchJsonSafe<{ atendentes?: AtendenteAtivoDTO[] }>("/api/atendentes", {
+        cache: "no-store",
+      }),
+    ]).then(([atRes, indRes, atendRes]) => {
       if (!active) return;
       if (atRes.ok) {
-        setAtendimentos(atRes.data?.atendimentos ?? []);
+        const list = atRes.data?.atendimentos ?? [];
+        setAtendimentos(list);
+        void loadCpfsFila(list);
         if (atRes.data?.server_now) {
           const serverTs = Date.parse(atRes.data.server_now);
           if (!Number.isNaN(serverTs)) {
@@ -84,25 +150,24 @@ export default function ClientesPage() {
       if (indRes.ok && indRes.data?.indicadores) {
         setIndicadores(indRes.data.indicadores);
       }
+      if (atendRes.ok && atendRes.data?.atendentes) {
+        setAtendentes(atendRes.data.atendentes);
+      }
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadCpfsFila]);
 
-  // Tick de 1 segundo para cronometros ao vivo + refresh automatico da fila a cada 30s
+  // Polling inteligente: pausa quando a aba do navegador esta oculta ou na Base de Clientes
   useEffect(() => {
-    const tick = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
+    if (activeTab === "carteira") return;
     const poll = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void loadAtendimentos();
-    }, 30000);
-    return () => {
-      clearInterval(tick);
-      clearInterval(poll);
-    };
-  }, [loadAtendimentos]);
+    }, 30_000);
+    return () => clearInterval(poll);
+  }, [activeTab, loadAtendimentos]);
 
   const aguardandoCount = atendimentos.filter(
     (a) => a.status === "aguardando"
@@ -111,13 +176,17 @@ export default function ClientesPage() {
     (a) => a.status === "em_atendimento"
   ).length;
 
+  const cpfMap: Record<string, string> = {};
+  for (const [id, val] of Object.entries(sensiveisFilaMap)) {
+    if (val?.cpf) cpfMap[id] = val.cpf;
+  }
+
   return (
     <AppShell
       title="Clientes"
-      subtitle="Recepcao, fila comercial em tempo real e carteira previdenciaria"
+      subtitle="Recepcao, fila de atendimento em tempo real e carteira previdenciaria"
     >
       <div className="space-y-5">
-        {/* Abas principais */}
         <div
           role="tablist"
           aria-label="Fluxo operacional de clientes"
@@ -153,7 +222,7 @@ export default function ClientesPage() {
                 : "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <span>Comercial (Atendimento)</span>
+            <span>Atendimento</span>
             {aguardandoCount + emAtendimentoCount > 0 ? (
               <Badge tone={activeTab === "comercial" ? "neutral" : "brand"}>
                 {aguardandoCount + emAtendimentoCount}
@@ -187,22 +256,40 @@ export default function ClientesPage() {
             atendimentos={atendimentos}
             indicadores={indicadores}
             clockOffsetMs={clockOffsetMs}
-            nowMs={nowMs}
+            cpfMap={cpfMap}
             onRefreshAtendimentos={loadAtendimentos}
             onRefreshIndicadores={loadIndicadores}
             onGoToComercial={() => setActiveTab("comercial")}
+            onOpenClientDrawer={openClientDrawer}
           />
         ) : activeTab === "comercial" ? (
           <ComercialTab
             atendimentos={atendimentos}
+            atendentes={atendentes}
             clockOffsetMs={clockOffsetMs}
-            nowMs={nowMs}
+            sensiveisMap={sensiveisFilaMap}
+            mfaVerified={filaMfaVerified}
             onRefresh={loadAtendimentos}
+            onOpenClientDrawer={openClientDrawer}
           />
         ) : (
-          <CarteiraClientesTab indicadores={indicadores} />
+          <CarteiraClientesTab
+            refreshKey={carteiraRefreshKey}
+            onOpenClientDrawer={openClientDrawer}
+          />
         )}
       </div>
+
+      <ClientDossierDrawer
+        clienteId={drawerState?.clienteId ?? null}
+        initialTab={drawerState?.tab ?? "mensagens"}
+        indicadores={indicadores}
+        onClose={() => setDrawerState(null)}
+        onUpdated={() => {
+          setCarteiraRefreshKey((k) => k + 1);
+          void loadAtendimentos();
+        }}
+      />
     </AppShell>
   );
 }

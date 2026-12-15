@@ -1,9 +1,8 @@
+import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   hasValidMagicBytes,
-  hashAndCountStream,
   MAX_DOCUMENT_BYTES,
-  parseContentRangeTotalBytes,
 } from "@/infra/storage/magic-bytes";
 import type {
   ObjectVerificationInput,
@@ -15,46 +14,7 @@ import type {
 const UPLOAD_SIGN_TTL_SECONDS = 7200; // Padrao do Supabase Storage signed upload token
 const INTERNAL_VERIFY_TTL_SECONDS = 60;
 const MAGIC_SAMPLE_MAX_BYTES = 16;
-
-async function readPrefixBytes(
-  response: Response,
-  maxBytes: number = MAGIC_SAMPLE_MAX_BYTES
-): Promise<Uint8Array> {
-  if (!response.body) {
-    return new Uint8Array(0);
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  try {
-    while (total < maxBytes) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value || value.byteLength === 0) continue;
-
-      const remaining = maxBytes - total;
-      const slice =
-        value.byteLength > remaining ? value.subarray(0, remaining) : value;
-      chunks.push(slice);
-      total += slice.byteLength;
-    }
-
-    await reader.cancel("Prefix read complete");
-  } finally {
-    reader.releaseLock();
-  }
-
-  const combined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return combined;
-}
+const VERIFY_FETCH_TIMEOUT_MS = 30_000;
 
 export class SupabaseStorageAdapter implements StorageService {
   readonly provider = "supabase" as const;
@@ -99,102 +59,123 @@ export class SupabaseStorageAdapter implements StorageService {
       };
     }
 
-    // 1. Inspeciona no maximo os primeiros 16 bytes + tamanho total sem carregar arquivo em RAM
-    let headResponse: Response;
-    try {
-      headResponse = await fetch(signed.signedUrl, {
-        method: "GET",
-        headers: {
-          Range: "bytes=0-15",
-        },
-        cache: "no-store",
-      });
-    } catch {
-      return {
-        ok: false,
-        reason: "erro_rede_ao_inspecionar_objeto",
-      };
-    }
-
-    if (!headResponse.ok && headResponse.status !== 206) {
-      return {
-        ok: false,
-        reason: "objeto_indisponivel_para_inspecao",
-      };
-    }
-
-    const totalFromRange = parseContentRangeTotalBytes(
-      headResponse.headers.get("content-range")
-    );
-    const rawContentLength = headResponse.headers.get("content-length");
-    const parsedLength =
-      rawContentLength !== null && rawContentLength.trim() !== ""
-        ? Number(rawContentLength)
-        : null;
-    const remoteSize =
-      totalFromRange ??
-      (headResponse.status === 200 &&
-      parsedLength !== null &&
-      Number.isSafeInteger(parsedLength)
-        ? parsedLength
-        : null);
-
-    if (
-      remoteSize !== null &&
-      (remoteSize <= 0 ||
-        remoteSize > MAX_DOCUMENT_BYTES ||
-        remoteSize !== input.expectedSizeBytes)
-    ) {
-      return {
-        ok: false,
-        reason: "tamanho_divergente_do_declarado",
-        actualBytes: remoteSize,
-      };
-    }
-
-    let headerBuffer: Uint8Array;
-    try {
-      headerBuffer = await readPrefixBytes(headResponse, MAGIC_SAMPLE_MAX_BYTES);
-    } catch {
-      return {
-        ok: false,
-        reason: "erro_leitura_cabecalho_binario",
-      };
-    }
-
-    if (!hasValidMagicBytes(headerBuffer, input.expectedMimeType)) {
-      return {
-        ok: false,
-        reason: "assinatura_binaria_incompativel_com_mime_type",
-      };
-    }
-
-    // 2. Streaming chunk-a-chunk do arquivo completo para validar tamanho real e SHA-256
-    let streamResponse: Response;
-    try {
-      streamResponse = await fetch(signed.signedUrl, {
-        method: "GET",
-        cache: "no-store",
-      });
-    } catch {
-      return {
-        ok: false,
-        reason: "erro_rede_leitura_stream_storage",
-      };
-    }
-
-    if (!streamResponse.ok || !streamResponse.body) {
-      return {
-        ok: false,
-        reason: "falha_leitura_stream_storage",
-      };
-    }
+    // Passagem unica de streaming com timeout explicito (evita hang de reader.cancel em Range)
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), VERIFY_FETCH_TIMEOUT_MS);
 
     try {
-      const { sha256, totalBytes } = await hashAndCountStream(
-        streamResponse.body,
-        MAX_DOCUMENT_BYTES
-      );
+      let streamResponse: Response;
+      try {
+        streamResponse = await fetch(signed.signedUrl, {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+      } catch {
+        return {
+          ok: false,
+          reason: "erro_rede_ao_inspecionar_objeto",
+        };
+      }
+
+      if (!streamResponse.ok || !streamResponse.body) {
+        return {
+          ok: false,
+          reason: "objeto_indisponivel_para_inspecao",
+        };
+      }
+
+      const rawContentLength = streamResponse.headers.get("content-length");
+      const parsedLength =
+        rawContentLength !== null && rawContentLength.trim() !== ""
+          ? Number(rawContentLength)
+          : null;
+
+      if (
+        parsedLength !== null &&
+        Number.isSafeInteger(parsedLength) &&
+        (parsedLength <= 0 ||
+          parsedLength > MAX_DOCUMENT_BYTES ||
+          parsedLength !== input.expectedSizeBytes)
+      ) {
+        controller.abort();
+        return {
+          ok: false,
+          reason: "tamanho_divergente_do_declarado",
+          actualBytes: parsedLength,
+        };
+      }
+
+      const hash = createHash("sha256");
+      const headerBuffer = new Uint8Array(MAGIC_SAMPLE_MAX_BYTES);
+      let headerBytes = 0;
+      let magicChecked = false;
+      let totalBytes = 0;
+
+      const reader = streamResponse.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+
+          if (headerBytes < MAGIC_SAMPLE_MAX_BYTES) {
+            const copyLen = Math.min(
+              MAGIC_SAMPLE_MAX_BYTES - headerBytes,
+              value.byteLength
+            );
+            headerBuffer.set(value.subarray(0, copyLen), headerBytes);
+            headerBytes += copyLen;
+          }
+
+          if (!magicChecked && headerBytes >= 8) {
+            magicChecked = true;
+            if (
+              !hasValidMagicBytes(
+                headerBuffer.subarray(0, headerBytes),
+                input.expectedMimeType
+              )
+            ) {
+              controller.abort();
+              return {
+                ok: false,
+                reason: "assinatura_binaria_incompativel_com_mime_type",
+              };
+            }
+          }
+
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_DOCUMENT_BYTES) {
+            controller.abort();
+            return {
+              ok: false,
+              reason: "arquivo_excede_limite_ou_erro_stream",
+            };
+          }
+
+          hash.update(value);
+        }
+      } catch {
+        return {
+          ok: false,
+          reason: "arquivo_excede_limite_ou_erro_stream",
+        };
+      } finally {
+        reader.releaseLock();
+      }
+
+      if (
+        !magicChecked &&
+        !hasValidMagicBytes(
+          headerBuffer.subarray(0, headerBytes),
+          input.expectedMimeType
+        )
+      ) {
+        return {
+          ok: false,
+          reason: "assinatura_binaria_incompativel_com_mime_type",
+        };
+      }
 
       if (totalBytes !== input.expectedSizeBytes) {
         return {
@@ -204,6 +185,7 @@ export class SupabaseStorageAdapter implements StorageService {
         };
       }
 
+      const sha256 = hash.digest("hex");
       if (sha256 !== input.expectedSha256.toLowerCase()) {
         return {
           ok: false,
@@ -218,11 +200,8 @@ export class SupabaseStorageAdapter implements StorageService {
         actualBytes: totalBytes,
         actualSha256: sha256,
       };
-    } catch {
-      return {
-        ok: false,
-        reason: "arquivo_excede_limite_ou_erro_stream",
-      };
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 

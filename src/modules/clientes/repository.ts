@@ -28,6 +28,10 @@ export interface ClientePublicDTO {
   cids_secundarios?: string[];
   beneficio_interesse?: BeneficioPrevidenciario | null;
   beneficios_avaliados?: BeneficioConcreto[];
+  contrato_assinado?: boolean;
+  contrato_assinado_em?: string | null;
+  procuracao_assinada?: boolean;
+  procuracao_assinada_em?: string | null;
   criado_em: string;
   atualizado_em: string;
 }
@@ -48,12 +52,17 @@ export interface CarteiraClienteDTO extends ClientePublicDTO {
   beneficio_interesse: BeneficioPrevidenciario | null;
   beneficios_avaliados: BeneficioConcreto[];
   beneficios: BeneficioPrevidenciario[];
+  contrato_assinado: boolean;
+  contrato_assinado_em: string | null;
+  procuracao_assinada: boolean;
+  procuracao_assinada_em: string | null;
+  possui_senha_gov?: boolean;
   total_casos: number;
   total_mensagens: number;
 }
 
 const CLIENTE_PUBLIC_COLUMNS =
-  "id, nome_completo, cpf_mascarado, data_nascimento, telefone, telefone_tipo, telefone_acompanhante, nome_acompanhante, vinculo_acompanhante, telefones_adicionais, email, observacoes_gerais, cadunico_status, cadunico_ultima_atualizacao, indicador_id, indicador_avulso, cid_principal, cids_secundarios, beneficio_interesse, beneficios_avaliados, criado_em, atualizado_em";
+  "id, nome_completo, cpf_mascarado, data_nascimento, telefone, telefone_tipo, telefone_acompanhante, nome_acompanhante, vinculo_acompanhante, telefones_adicionais, email, observacoes_gerais, cadunico_status, cadunico_ultima_atualizacao, indicador_id, indicador_avulso, cid_principal, cids_secundarios, beneficio_interesse, beneficios_avaliados, contrato_assinado, contrato_assinado_em, procuracao_assinada, procuracao_assinada_em, criado_em, atualizado_em";
 
 export async function listClientesAtivosRecords(
   supabase: SupabaseClient,

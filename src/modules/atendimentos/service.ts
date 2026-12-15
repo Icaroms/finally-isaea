@@ -11,6 +11,7 @@ import type {
   CreateAtendimentoInput,
   FinalizarAtendimentoInput,
   ListAtendimentosQuery,
+  RedirecionarAtendimentoInput,
 } from "@/modules/atendimentos/schemas";
 import {
   cancelarAtendimentoRpc,
@@ -18,6 +19,7 @@ import {
   insertAtendimentoRecord,
   listAtendimentosDiaRpc,
   puxarAtendimentoRpc,
+  redirecionarAtendimentoRpc,
   type AtendimentoDiaDTO,
   type AtendimentoInsertRow,
 } from "@/modules/atendimentos/repository";
@@ -53,6 +55,11 @@ export async function createAtendimentoRecepcao(
   meta: RequestMeta
 ): Promise<AtendimentoInsertRow> {
   const actor = await requireActiveColaborador(supabase, meta);
+
+  // Encerra automaticamente pendencias de dias anteriores deste cliente antes do novo check-in
+  await supabase.rpc("encerrar_atendimentos_anteriores_cliente", {
+    p_cliente_id: input.cliente_id,
+  });
 
   const { data, error, code } = await insertAtendimentoRecord(supabase, {
     cliente_id: input.cliente_id,
@@ -185,7 +192,9 @@ export async function finalizarAtendimentoComercial(
     atendimentoId,
     input.resumo_atendimento ?? null,
     input.encaminhar_mesa ?? null,
-    input.beneficios_avaliados ?? null
+    input.beneficios_avaliados ?? null,
+    input.contrato_assinado ?? null,
+    input.procuracao_assinada ?? null
   );
 
   if (error || !data) {
@@ -282,4 +291,43 @@ export async function cancelarAtendimentoRecepcao(
   }
 
   return { ok: true };
+}
+
+export async function redirecionarAtendimentoAguardando(
+  supabase: SupabaseClient,
+  atendimentoId: string,
+  input: RedirecionarAtendimentoInput,
+  meta: RequestMeta
+) {
+  await requireActiveColaborador(supabase, meta);
+
+  const { data, error, code } = await redirecionarAtendimentoRpc(
+    supabase,
+    atendimentoId,
+    input.mesa_destino,
+    input.atendente_alvo_id ?? null
+  );
+
+  if (error || !data) {
+    const isNotFound = code === "P0002";
+    const isConflict = code === "P0001";
+    const isForbidden = code === "42501";
+
+    throw new AppServiceError(
+      isNotFound ? 404 : isConflict ? 409 : isForbidden ? 403 : 400,
+      isNotFound
+        ? "ATENDIMENTO_NOT_FOUND"
+        : isConflict
+          ? "ATENDIMENTO_CONFLICT"
+          : "ATENDIMENTO_REDIRECT_FAILED",
+      isNotFound
+        ? "Atendimento nao encontrado."
+        : isConflict
+          ? "Este cliente ja foi puxado ou encerrado e nao pode ser redirecionado."
+          : error ?? "Nao foi possivel redirecionar o atendimento.",
+      meta.requestId
+    );
+  }
+
+  return data;
 }

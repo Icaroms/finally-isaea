@@ -22,6 +22,9 @@ export interface AtendimentoDiaDTO {
   cliente_telefone: string | null;
   cliente_telefone_tipo: TelefoneTipo;
   cliente_beneficio_interesse: BeneficioPrevidenciario | null;
+  cliente_indicador_nome: string | null;
+  cliente_contrato_assinado: boolean;
+  cliente_procuracao_assinada: boolean;
   mesa_destino: MesaAtendimento;
   status: StatusAtendimento;
   beneficio_foco: BeneficioPrevidenciario | null;
@@ -31,6 +34,10 @@ export interface AtendimentoDiaDTO {
   recepcionista_nome: string;
   atendente_id: string | null;
   atendente_nome: string | null;
+  atendente_cargo: string | null;
+  atendente_alvo_id: string | null;
+  atendente_alvo_nome: string | null;
+  atendente_alvo_cargo: string | null;
   chegou_em: string;
   iniciou_atendimento_em: string | null;
   finalizou_atendimento_em: string | null;
@@ -133,7 +140,9 @@ export async function finalizarAtendimentoRpc(
   atendimentoId: string,
   resumo: string | null,
   encaminharMesa: MesaAtendimento | null,
-  beneficiosAvaliados: BeneficioConcreto[] | null = null
+  beneficiosAvaliados: BeneficioConcreto[] | null = null,
+  contratoAssinado: boolean | null = null,
+  procuracaoAssinada: boolean | null = null
 ): Promise<{
   data: {
     id: string;
@@ -154,6 +163,8 @@ export async function finalizarAtendimentoRpc(
         beneficiosAvaliados && beneficiosAvaliados.length > 0
           ? beneficiosAvaliados
           : null,
+      p_contrato_assinado: contratoAssinado,
+      p_procuracao_assinada: procuracaoAssinada,
     }
   );
 
@@ -181,6 +192,41 @@ export async function cancelarAtendimentoRpc(
   });
 
   return {
+    error: error?.message ?? null,
+    code: error?.code,
+  };
+}
+
+export async function redirecionarAtendimentoRpc(
+  supabase: SupabaseClient,
+  atendimentoId: string,
+  novaMesa: MesaAtendimento,
+  atendenteAlvoId: string | null = null
+): Promise<{
+  data: {
+    id: string;
+    mesa_destino: MesaAtendimento;
+    atendente_alvo_id: string | null;
+  } | null;
+  error: string | null;
+  code?: string;
+}> {
+  const { data, error } = await supabase.rpc(
+    "redirecionar_atendimento_aguardando",
+    {
+      p_atendimento_id: atendimentoId,
+      p_nova_mesa: novaMesa,
+      p_atendente_alvo_id: atendenteAlvoId,
+    }
+  );
+
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    data: (row ?? null) as {
+      id: string;
+      mesa_destino: MesaAtendimento;
+      atendente_alvo_id: string | null;
+    } | null,
     error: error?.message ?? null,
     code: error?.code,
   };
