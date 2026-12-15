@@ -495,8 +495,13 @@ export function ComercialTab({
                             <span>Tel:</span>
                             <button
                               type="button"
-                              onClick={() => void copyValue(telFormatted, telKey)}
-                              title="Clique para copiar o telefone"
+                              onClick={() =>
+                                void copyValue(
+                                  telFormatted.replace(/\D/g, ""),
+                                  telKey
+                                )
+                              }
+                              title="Clique para copiar o telefone (apenas números)"
                               className="text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
                             >
                               {telFormatted}
@@ -769,9 +774,12 @@ export function ComercialTab({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  void copyValue(telFormatted, telKey)
+                                  void copyValue(
+                                    telFormatted.replace(/\D/g, ""),
+                                    telKey
+                                  )
                                 }
-                                title="Clique para copiar o telefone"
+                                title="Clique para copiar o telefone (apenas números)"
                                 className="text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
                               >
                                 {telFormatted}

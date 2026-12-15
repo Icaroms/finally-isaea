@@ -622,8 +622,13 @@ export function CarteiraClientesTab({
                           <span className="relative inline-block">
                             <button
                               type="button"
-                              onClick={() => void copyCell(telFormatted, telKey)}
-                              title="Clique para copiar o telefone"
+                              onClick={() =>
+                                void copyCell(
+                                  telFormatted.replace(/\D/g, ""),
+                                  telKey
+                                )
+                              }
+                              title="Clique para copiar o telefone (apenas números)"
                               className="rounded px-1 -mx-1 transition hover:bg-[var(--surface-muted)] hover:text-[var(--brand-text)]"
                             >
                               {telFormatted}{" "}
