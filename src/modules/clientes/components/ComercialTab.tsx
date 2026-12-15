@@ -77,6 +77,8 @@ export function ComercialTab({
     "todas"
   );
   const [pullingId, setPullingId] = useState<string | null>(null);
+  const [pullOpenId, setPullOpenId] = useState<string | null>(null);
+  const [pullAtendenteId, setPullAtendenteId] = useState<string>("");
   const [showAtendidos, setShowAtendidos] = useState(false);
 
   // Redirecionamento rapido (sem puxar)
@@ -135,27 +137,41 @@ export function ComercialTab({
     [filtered]
   );
 
-  async function handlePuxar(item: AtendimentoDiaDTO) {
+  async function handlePuxar(
+    item: AtendimentoDiaDTO,
+    atendenteId: string | null = null
+  ) {
     setPullingId(item.id);
     setFeedback(null);
     try {
       const res = await fetchJsonSafe<{ error?: string }>(
         `/api/atendimentos/${item.id}/puxar`,
-        { method: "POST" }
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ atendente_id: atendenteId }),
+        }
       );
       if (!res.ok) {
         setFeedback({
           tone: res.status === 409 ? "warning" : "error",
           text:
             res.data?.error ??
-            "Nao foi possivel puxar este cliente para atendimento.",
+            "Não foi possível iniciar o atendimento deste cliente.",
         });
         await onRefresh();
         return;
       }
+      const chosen = atendenteId
+        ? atendentes.find((a) => a.id === atendenteId)
+        : null;
+      setPullOpenId(null);
+      setPullAtendenteId("");
       setFeedback({
         tone: "success",
-        text: `Voce iniciou o atendimento de ${item.cliente_nome}.`,
+        text: chosen
+          ? `Atendimento de ${item.cliente_nome} iniciado para ${chosen.nome_completo}.`
+          : `Você iniciou o atendimento de ${item.cliente_nome}.`,
       });
       await onRefresh();
     } finally {
@@ -262,6 +278,54 @@ export function ComercialTab({
     }
   }
 
+  // Metricas do dia (tempo medio de espera e duracao media de atendimento)
+  const metricasDia = useMemo(() => {
+    const totalAguardando = atendimentos.filter(
+      (a) => a.status === "aguardando"
+    ).length;
+    const totalEmAtendimento = atendimentos.filter(
+      (a) => a.status === "em_atendimento"
+    ).length;
+    const totalAtendidos = atendimentos.filter(
+      (a) => a.status === "atendido"
+    ).length;
+
+    const waits = atendimentos
+      .filter((a) => a.iniciou_atendimento_em)
+      .map(
+        (a) =>
+          Date.parse(a.iniciou_atendimento_em as string) -
+          Date.parse(a.chegou_em)
+      )
+      .filter((ms) => Number.isFinite(ms) && ms >= 0);
+
+    const durations = atendimentos
+      .filter((a) => a.iniciou_atendimento_em && a.finalizou_atendimento_em)
+      .map(
+        (a) =>
+          Date.parse(a.finalizou_atendimento_em as string) -
+          Date.parse(a.iniciou_atendimento_em as string)
+      )
+      .filter((ms) => Number.isFinite(ms) && ms >= 0);
+
+    const avgWaitMs =
+      waits.length > 0
+        ? Math.round(waits.reduce((s, v) => s + v, 0) / waits.length)
+        : null;
+    const avgDurMs =
+      durations.length > 0
+        ? Math.round(durations.reduce((s, v) => s + v, 0) / durations.length)
+        : null;
+
+    return {
+      totalAguardando,
+      totalEmAtendimento,
+      totalAtendidos,
+      avgWaitMs,
+      avgDurMs,
+    };
+  }, [atendimentos]);
+
   return (
     <div className="space-y-5">
       <FloatingToast
@@ -273,6 +337,48 @@ export function ComercialTab({
           {feedback.text}
         </Alert>
       ) : null}
+
+      {/* Barra de Metricas do Dia */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Card className="px-4 py-3">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+            Aguardando
+          </p>
+          <p className="mt-1 text-xl font-bold tabular-nums text-amber-500">
+            {metricasDia.totalAguardando}
+          </p>
+        </Card>
+        <Card className="px-4 py-3">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+            Em Atendimento
+          </p>
+          <p className="mt-1 text-xl font-bold tabular-nums text-[var(--brand-text)]">
+            {metricasDia.totalEmAtendimento}
+          </p>
+        </Card>
+        <Card className="px-4 py-3">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+            Atendidos Hoje
+          </p>
+          <p className="mt-1 text-xl font-bold tabular-nums text-emerald-500">
+            {metricasDia.totalAtendidos}
+          </p>
+        </Card>
+        <Card className="px-4 py-3">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+            Média Espera / Duração
+          </p>
+          <p className="mt-1 text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+            {metricasDia.avgWaitMs !== null
+              ? formatDurationMs(metricasDia.avgWaitMs)
+              : "—"}{" "}
+            <span className="text-[var(--text-muted)]">/</span>{" "}
+            {metricasDia.avgDurMs !== null
+              ? formatDurationMs(metricasDia.avgDurMs)
+              : "—"}
+          </p>
+        </Card>
+      </div>
 
       {/* Filtro das 3 Mesas (Comercial | Administradora Principal | Consultor Juridico) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -831,6 +937,7 @@ export function ComercialTab({
                           variant="secondary"
                           size="sm"
                           onClick={() => {
+                            setPullOpenId(null);
                             if (isRedirectOpen) {
                               setRedirectOpenId(null);
                             } else {
@@ -848,14 +955,73 @@ export function ComercialTab({
                           type="button"
                           size="sm"
                           disabled={pullingId === item.id}
-                          onClick={() => void handlePuxar(item)}
+                          onClick={() => {
+                            setRedirectOpenId(null);
+                            if (pullOpenId === item.id) {
+                              setPullOpenId(null);
+                            } else {
+                              setPullOpenId(item.id);
+                              setPullAtendenteId(item.atendente_alvo_id ?? "");
+                            }
+                          }}
                         >
                           {pullingId === item.id
-                            ? "Puxando..."
-                            : "Puxar atendimento"}
+                            ? "Iniciando..."
+                            : "Iniciar atendimento"}
                         </Button>
                       </div>
                     </div>
+
+                    {/* Painel rapido: escolher quem iniciara o atendimento (eu mesmo ou outro colaborador) */}
+                    {pullOpenId === item.id ? (
+                      <div className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border border-[var(--brand-primary)]/40 bg-[var(--brand-soft)]/30 p-3">
+                        <div className="min-w-[240px] flex-1">
+                          <FieldLabel>
+                            Quem vai realizar este atendimento?
+                          </FieldLabel>
+                          <Select
+                            value={pullAtendenteId}
+                            onChange={(e) => setPullAtendenteId(e.target.value)}
+                            className="mt-1 text-xs"
+                          >
+                            <option value="">
+                              Eu mesmo (puxar para minha mesa)
+                            </option>
+                            {atendentes.map((at) => (
+                              <option key={at.id} value={at.id}>
+                                {at.nome_completo}
+                                {at.cargo_nome ? ` — ${at.cargo_nome}` : ""}
+                                {at.mesa_padrao
+                                  ? ` (${getMesaLabel(at.mesa_padrao)})`
+                                  : ""}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={pullingId === item.id}
+                            onClick={() =>
+                              void handlePuxar(item, pullAtendenteId || null)
+                            }
+                          >
+                            {pullingId === item.id
+                              ? "Iniciando..."
+                              : "Confirmar início"}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setPullOpenId(null)}
+                          >
+                            Cancelar
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
 
                     {/* Painel rapido de redirecionamento sem puxar */}
                     {isRedirectOpen ? (

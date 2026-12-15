@@ -115,6 +115,25 @@ export function RecepcaoTab({
   const [cancelMotivo, setCancelMotivo] = useState("");
   const [canceling, setCanceling] = useState(false);
 
+  // Cache local de clientes para busca instantanea (0ms) na Recepcao
+  const [cachedClientes, setCachedClientes] = useState<ClientePublicDTO[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchJsonSafe<{ clientes?: ClientePublicDTO[] }>(
+      "/api/clientes/carteira?limit=200",
+      { cache: "no-store" }
+    ).then((res) => {
+      if (!active) return;
+      if (res.ok && res.data?.clientes) {
+        setCachedClientes(res.data.clientes);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (!cancelTarget) return;
     function onKeyDown(e: KeyboardEvent) {
@@ -126,33 +145,30 @@ export function RecepcaoTab({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cancelTarget]);
 
+  // Para CPF completo (11 digitos), consulta o servidor em paralelo
   useEffect(() => {
     const term = searchTerm.trim();
-    if (term.length < 2) {
+    const termDigits = term.replace(/\D/g, "");
+    if (termDigits.length !== 11) {
       return;
     }
+
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      setSearching(true);
-      setSearchTouched(true);
-      const qs = new URLSearchParams({ q: term, limit: "10" });
-      void fetchJsonSafe<{
-        clientes?: ClientePublicDTO[];
-        error?: string;
-      }>(`/api/clientes/carteira?${qs.toString()}`, {
-        cache: "no-store",
-        signal: controller.signal,
-      }).then((res) => {
-        if (controller.signal.aborted) return;
-        if (res.ok) {
-          setSearchResults(res.data?.clientes ?? []);
-        }
-        setSearching(false);
-      });
-    }, 250);
+    const qs = new URLSearchParams({ q: term, limit: "10" });
+    void fetchJsonSafe<{
+      clientes?: ClientePublicDTO[];
+      error?: string;
+    }>(`/api/clientes/carteira?${qs.toString()}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    }).then((res) => {
+      if (controller.signal.aborted) return;
+      if (res.ok && res.data?.clientes) {
+        setSearchResults(res.data.clientes);
+      }
+    });
 
     return () => {
-      clearTimeout(timer);
       controller.abort();
     };
   }, [searchTerm]);
@@ -517,9 +533,32 @@ export function RecepcaoTab({
                 onChange={(e) => {
                   const v = e.target.value;
                   setSearchTerm(v);
-                  if (v.trim().length < 2) {
+                  const term = v.trim();
+                  if (term.length < 2) {
                     setSearchResults([]);
                     setSearchTouched(false);
+                  } else {
+                    const termLower = term.toLocaleLowerCase("pt-BR");
+                    const termDigits = term.replace(/\D/g, "");
+                    setSearchResults(
+                      cachedClientes
+                        .filter((cl) => {
+                          const nomeMatch = cl.nome_completo
+                            .toLocaleLowerCase("pt-BR")
+                            .includes(termLower);
+                          const telDigits = (cl.telefone ?? "").replace(
+                            /\D/g,
+                            ""
+                          );
+                          const telMatch =
+                            termDigits.length >= 3 &&
+                            telDigits.includes(termDigits);
+                          const cpfMaskMatch = cl.cpf_mascarado.includes(term);
+                          return nomeMatch || telMatch || cpfMaskMatch;
+                        })
+                        .slice(0, 12)
+                    );
+                    setSearchTouched(true);
                   }
                 }}
                 placeholder="Digite o nome ou CPF completo (sugestoes aparecem ao digitar)..."

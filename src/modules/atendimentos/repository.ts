@@ -103,7 +103,8 @@ export async function insertAtendimentoRecord(
 
 export async function puxarAtendimentoRpc(
   supabase: SupabaseClient,
-  atendimentoId: string
+  atendimentoId: string,
+  atendenteId: string | null = null
 ): Promise<{
   data: {
     id: string;
@@ -118,6 +119,7 @@ export async function puxarAtendimentoRpc(
 }> {
   const { data, error } = await supabase.rpc("puxar_atendimento_comercial", {
     p_atendimento_id: atendimentoId,
+    p_atendente_id: atendenteId,
   });
 
   const row = Array.isArray(data) ? data[0] : data;

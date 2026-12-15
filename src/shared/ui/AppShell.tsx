@@ -44,7 +44,7 @@ const SETTINGS_NAV_ITEMS = [
   },
   {
     href: "/mfa",
-    label: "Seguranca (MFA)",
+    label: "Segurança (MFA)",
     icon: IconShield,
   },
 ] as const;
@@ -148,7 +148,7 @@ function SidebarBody({
         <div className="mb-2.5 space-y-1">
           {!collapsed || mobile ? (
             <p className="px-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Configuracoes
+              Configurações
             </p>
           ) : null}
           {SETTINGS_NAV_ITEMS.map((item) => {
@@ -212,14 +212,14 @@ function SidebarBody({
           type="button"
           disabled={loggingOut}
           onClick={onLogout}
-          title={collapsed && !mobile ? "Encerrar sessao" : undefined}
+          title={collapsed && !mobile ? "Encerrar sessão" : undefined}
           className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] disabled:opacity-60 ${
             collapsed && !mobile ? "justify-center px-2" : ""
           }`}
         >
           <IconLogOut className="h-4 w-4 shrink-0" />
           {!collapsed || mobile ? (
-            <span>{loggingOut ? "Saindo..." : "Encerrar sessao"}</span>
+            <span>{loggingOut ? "Saindo..." : "Encerrar sessão"}</span>
           ) : null}
         </button>
         </div>

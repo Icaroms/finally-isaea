@@ -125,6 +125,7 @@ export default function EquipePage() {
   const [offboardMotivo, setOffboardMotivo] = useState("");
   const [offboardError, setOffboardError] = useState<string | null>(null);
   const [offboarding, setOffboarding] = useState(false);
+  const [deletingHistId, setDeletingHistId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"ativo" | "inativo">(
     "ativo"
   );
@@ -375,6 +376,46 @@ export default function EquipePage() {
       setOffboardError("Erro de comunicacao ao desligar colaborador.");
     } finally {
       setOffboarding(false);
+    }
+  }
+
+  async function handleDeleteHistorico(item: ColaboradorItem) {
+    const confirmed = window.confirm(
+      `Remover ${item.nome_completo} da lista de colaboradores arquivados?`
+    );
+    if (!confirmed) return;
+
+    setDeletingHistId(item.id);
+    setFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{
+        ok?: boolean;
+        mode?: "deleted" | "hidden";
+        error?: string;
+      }>(`/api/colaboradores/${item.id}/historico`, {
+        method: "DELETE",
+      });
+
+      if (!res.ok) {
+        setFeedback({
+          tone: "error",
+          text:
+            res.data?.error ??
+            "Nao foi possivel remover o colaborador do historico.",
+        });
+        return;
+      }
+
+      setFeedback({
+        tone: "info",
+        text:
+          res.data?.mode === "hidden"
+            ? `${item.nome_completo} removido do historico visual (registros antigos de clientes preservados por auditoria).`
+            : `${item.nome_completo} excluido definitivamente do historico.`,
+      });
+      await loadEquipe();
+    } finally {
+      setDeletingHistId(null);
     }
   }
 
@@ -634,14 +675,26 @@ export default function EquipePage() {
                             Desligar
                           </button>
                         ) : (
-                          <span className="text-xs text-[var(--text-muted)]">
-                            Desligado em{" "}
-                            {item.desativado_em
-                              ? new Date(item.desativado_em).toLocaleDateString(
-                                  "pt-BR"
-                                )
-                              : "-"}
-                          </span>
+                          <div className="inline-flex items-center gap-2">
+                            <span className="text-xs text-[var(--text-muted)]">
+                              Desligado em{" "}
+                              {item.desativado_em
+                                ? new Date(
+                                    item.desativado_em
+                                  ).toLocaleDateString("pt-BR")
+                                : "-"}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={deletingHistId === item.id}
+                              onClick={() => void handleDeleteHistorico(item)}
+                              className="rounded-lg border border-red-300 px-2 py-1 text-[11px] font-medium text-red-700 transition hover:bg-red-50 disabled:opacity-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/50"
+                            >
+                              {deletingHistId === item.id
+                                ? "Excluindo..."
+                                : "Excluir do histórico"}
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
