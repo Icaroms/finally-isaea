@@ -82,7 +82,8 @@ export async function POST(
     const baseUrl = getPublicSupabaseEnv().appUrl.replace(/\/+$/, "");
     const redirectTo = `${baseUrl}/auth/callback`;
     const adminClient = createSupabaseAdminClient();
-    let mode: "invite" | "recovery" = "invite";
+    let mode: "invite" | "recovery" | "link" = "invite";
+    let inviteLink: string | null = null;
 
     const { error: inviteError } =
       await adminClient.auth.admin.inviteUserByEmail(target.email, {
@@ -91,43 +92,22 @@ export async function POST(
       });
 
     if (inviteError) {
-      const alreadyConfirmed = /already\s+(been\s+)?registered/i.test(
-        inviteError.message
-      );
+      const generated = await adminClient.auth.admin.generateLink({
+        type: "magiclink",
+        email: target.email,
+        options: { redirectTo },
+      });
 
-      if (alreadyConfirmed) {
-        // Fallback: envia link de recuperacao/ativacao de acesso valido para /auth/callback
-        const { error: recoveryError } =
-          await supabase.auth.resetPasswordForEmail(target.email, {
-            redirectTo,
-          });
-        if (!recoveryError) {
-          mode = "recovery";
-        } else {
-          await recordColaboradorAudit(supabase, {
-            acao: "reenviar_convite_colaborador",
-            entidade: "colaboradores",
-            entidadeId: target.id,
-            sucesso: false,
-            detalhes: { motivo: "falha_recovery_fallback" },
-            enderecoIp: meta.enderecoIp,
-            userAgent: meta.userAgent,
-            requestId: meta.requestId,
-          });
-          throw new AppServiceError(
-            400,
-            "RESEND_INVITE_FAILED",
-            "Nao foi possivel reenviar o link de acesso agora. Aguarde alguns instantes e tente novamente.",
-            meta.requestId
-          );
-        }
+      if (!generated.error && generated.data.properties?.action_link) {
+        mode = "link";
+        inviteLink = generated.data.properties.action_link;
       } else {
         await recordColaboradorAudit(supabase, {
           acao: "reenviar_convite_colaborador",
           entidade: "colaboradores",
           entidadeId: target.id,
           sucesso: false,
-          detalhes: { motivo: "falha_auth_invite" },
+          detalhes: { motivo: "falha_auth_invite_e_link" },
           enderecoIp: meta.enderecoIp,
           userAgent: meta.userAgent,
           requestId: meta.requestId,
@@ -136,7 +116,7 @@ export async function POST(
         throw new AppServiceError(
           400,
           "RESEND_INVITE_FAILED",
-          "Nao foi possivel reenviar o convite agora. Tente novamente em instantes.",
+          "Nao foi possivel gerar o link de convite agora. Tente novamente em instantes.",
           meta.requestId
         );
       }
@@ -157,6 +137,7 @@ export async function POST(
       {
         ok: true,
         mode,
+        invite_link: inviteLink,
         email: target.email,
         nome_completo: target.nome_completo,
       },

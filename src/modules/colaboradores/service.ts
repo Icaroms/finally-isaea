@@ -42,7 +42,12 @@ export interface AdminGateway {
     email: string,
     nomeCompleto: string,
     redirectTo: string
-  ) => Promise<{ authUserId: string | null; error: string | null }>;
+  ) => Promise<{
+    authUserId: string | null;
+    error: string | null;
+    inviteLink?: string | null;
+    emailSent?: boolean;
+  }>;
   deleteUser: (authUserId: string) => Promise<void>;
   banAndRevokeUser: (authUserId: string) => Promise<boolean>;
 }
@@ -60,10 +65,11 @@ function createDefaultAdminGateway(): AdminGateway {
         return {
           authUserId: firstTry.data.user.id,
           error: null,
+          emailSent: true,
         };
       }
 
-      // Se existir usuario orfao em auth.users (sem registro em public.colaboradores), limpa e reenvia
+      // Se existir usuario orfao em auth.users (sem registro em public.colaboradores), limpa antes de tentar novamente
       if (
         firstTry.error &&
         /already\s+(been\s+)?registered/i.test(firstTry.error.message)
@@ -81,16 +87,41 @@ function createDefaultAdminGateway(): AdminGateway {
             data: { nome_completo: nomeCompleto },
             redirectTo,
           });
-          return {
-            authUserId: retry.data.user?.id ?? null,
-            error: retry.error?.message ?? null,
-          };
+          if (!retry.error && retry.data.user?.id) {
+            return {
+              authUserId: retry.data.user.id,
+              error: null,
+              emailSent: true,
+            };
+          }
         }
       }
 
+      // Fallback para limite de SMTP gratuito do Supabase (2 e-mails/hora): gera link direto de ativacao via generateLink
+      const generated = await adminClient.auth.admin.generateLink({
+        type: "invite",
+        email,
+        options: {
+          data: { nome_completo: nomeCompleto },
+          redirectTo,
+        },
+      });
+
+      if (!generated.error && generated.data.user?.id) {
+        return {
+          authUserId: generated.data.user.id,
+          error: null,
+          inviteLink: generated.data.properties?.action_link ?? null,
+          emailSent: false,
+        };
+      }
+
       return {
-        authUserId: firstTry.data.user?.id ?? null,
-        error: firstTry.error?.message ?? null,
+        authUserId: null,
+        error:
+          generated.error?.message ??
+          firstTry.error?.message ??
+          "Falha ao criar convite no Auth.",
       };
     },
     async deleteUser(authUserId) {
@@ -213,7 +244,9 @@ export async function inviteColaborador(
   input: InviteColaboradorInput,
   meta: RequestMeta,
   gatewayFactory: () => AdminGateway = createDefaultAdminGateway
-): Promise<ColaboradorPublicDTO> {
+): Promise<
+  ColaboradorPublicDTO & { invite_link?: string | null; email_enviado?: boolean }
+> {
   const { admin } = await requireActiveAdminWithMfa(supabase, meta);
 
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -317,7 +350,11 @@ export async function inviteColaborador(
     requestId: meta.requestId,
   });
 
-  return toColaboradorPublicDTO(created);
+  return {
+    ...toColaboradorPublicDTO(created),
+    invite_link: invited.inviteLink ?? null,
+    email_enviado: invited.emailSent ?? true,
+  };
 }
 
 export async function updateColaboradorPapel(
