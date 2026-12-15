@@ -559,13 +559,13 @@ export function ComercialTab({
                         type="button"
                         variant="secondary"
                         size="sm"
-                        title="Abrir cofre CPF e Senha Gov.br"
+                        title="Abrir registros, ficha e cofre do cliente"
                         onClick={() =>
                           onOpenClientDrawer(item.cliente_id, "ficha")
                         }
                       >
                         <IconLock className="h-3.5 w-3.5" />
-                        Gov.br
+                        Registros
                       </Button>
                       <Button
                         type="button"

@@ -16,10 +16,9 @@ export interface ClienteAtendimentoHistoricoDTO {
   mesa_destino: string;
   status: string;
   beneficio_foco: string | null;
-  beneficios_avaliados: string[];
   observacao_recepcao: string | null;
   resumo_atendimento: string | null;
-  motivo_cancelamento: string | null;
+  encerrado_automaticamente: boolean;
   chegou_em: string;
   iniciou_atendimento_em: string | null;
   finalizou_atendimento_em: string | null;
@@ -45,7 +44,7 @@ export async function GET(
       supabase
         .from("atendimentos_recepcao")
         .select(
-          "id, mesa_destino, status, beneficio_foco, beneficios_avaliados, observacao_recepcao, resumo_atendimento, motivo_cancelamento, chegou_em, iniciou_atendimento_em, finalizou_atendimento_em, atendente_id"
+          "id, mesa_destino, status, beneficio_foco, observacao_recepcao, resumo_atendimento, encerrado_automaticamente, chegou_em, iniciou_atendimento_em, finalizou_atendimento_em, atendente_id"
         )
         .eq("cliente_id", id)
         .is("excluido_em", null)
@@ -74,12 +73,9 @@ export async function GET(
         mesa_destino: r.mesa_destino as string,
         status: r.status as string,
         beneficio_foco: (r.beneficio_foco as string | null) ?? null,
-        beneficios_avaliados: Array.isArray(r.beneficios_avaliados)
-          ? (r.beneficios_avaliados as string[])
-          : [],
         observacao_recepcao: (r.observacao_recepcao as string | null) ?? null,
         resumo_atendimento: (r.resumo_atendimento as string | null) ?? null,
-        motivo_cancelamento: (r.motivo_cancelamento as string | null) ?? null,
+        encerrado_automaticamente: Boolean(r.encerrado_automaticamente),
         chegou_em: r.chegou_em as string,
         iniciou_atendimento_em:
           (r.iniciou_atendimento_em as string | null) ?? null,

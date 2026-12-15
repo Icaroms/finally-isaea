@@ -97,15 +97,7 @@ export function CarteiraClientesTab({
     }
   }, []);
 
-  // Busca em tempo real com debounce (300ms)
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setAppliedQ((prev) => (prev === q ? prev : q));
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [q]);
-
-  // Unico efeito de carga com AbortController (elimina corrida de busca)
+  // Busca instantanea client-side (0ms) + busca no servidor apenas no submit ou CPF exato nao carregado
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -144,8 +136,25 @@ export function CarteiraClientesTab({
     setAppliedQ(q);
   }
 
+  const qNormalized = q.trim().toLocaleLowerCase("pt-BR");
+  const qDigits = q.replace(/\D/g, "");
+
   const clientesFiltrados = clientes
     .filter((cl) => {
+      if (qNormalized) {
+        const nomeMatch = cl.nome_completo
+          .toLocaleLowerCase("pt-BR")
+          .includes(qNormalized);
+        const cpfFull = sensiveisMap[cl.id]?.cpf ?? "";
+        const cpfDigits = cpfFull.replace(/\D/g, "");
+        const telDigits = (cl.telefone ?? "").replace(/\D/g, "");
+        const cpfMatch =
+          qDigits.length > 0 &&
+          (cpfDigits.includes(qDigits) ||
+            cl.cpf_mascarado.includes(qNormalized));
+        const telMatch = qDigits.length >= 3 && telDigits.includes(qDigits);
+        if (!nomeMatch && !cpfMatch && !telMatch) return false;
+      }
       if (contratoFiltro === "assinado" && !cl.contrato_assinado) return false;
       if (contratoFiltro === "pendente" && cl.contrato_assinado) return false;
       if (procuracaoFiltro === "assinada" && !cl.procuracao_assinada)
@@ -221,7 +230,8 @@ export function CarteiraClientesTab({
   }
 
   const activeCount = activeFilterChips.length;
-  const hasAnyFilter = appliedQ.trim() !== "" || activeCount > 0;
+  const hasAnyFilter =
+    q.trim() !== "" || appliedQ.trim() !== "" || activeCount > 0;
 
   function clearAllFilters() {
     if (beneficioFiltro !== "" || appliedQ.trim() !== "") {

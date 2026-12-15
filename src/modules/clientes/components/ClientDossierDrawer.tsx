@@ -1055,7 +1055,7 @@ export function ClientDossierDrawer({
                           Date.parse(v.iniciou_atendimento_em)
                         : null;
                     const statusTone =
-                      v.status === "concluido"
+                      v.status === "atendido" || v.status === "concluido"
                         ? "success"
                         : v.status === "cancelado"
                           ? "danger"
@@ -1063,10 +1063,12 @@ export function ClientDossierDrawer({
                             ? "brand"
                             : "warning";
                     const statusLabel =
-                      v.status === "concluido"
-                        ? "Concluído"
+                      v.status === "atendido" || v.status === "concluido"
+                        ? "Atendido"
                         : v.status === "cancelado"
-                          ? "Cancelado"
+                          ? v.encerrado_automaticamente
+                            ? "Encerrado (virada de dia)"
+                            : "Cancelado"
                           : v.status === "em_atendimento"
                             ? "Em atendimento"
                             : "Aguardando";
@@ -1081,17 +1083,11 @@ export function ClientDossierDrawer({
                             <Badge tone="neutral">
                               {getMesaLabel(v.mesa_destino as MesaAtendimento)}
                             </Badge>
-                            {v.beneficios_avaliados.length > 0
-                              ? v.beneficios_avaliados.map((b) => (
-                                  <Badge key={b} tone="brand">
-                                    {getBeneficioShortLabel(b)}
-                                  </Badge>
-                                ))
-                              : v.beneficio_foco ? (
-                                  <Badge tone="brand">
-                                    {getBeneficioShortLabel(v.beneficio_foco)}
-                                  </Badge>
-                                ) : null}
+                            {v.beneficio_foco ? (
+                              <Badge tone="brand">
+                                {getBeneficioShortLabel(v.beneficio_foco)}
+                              </Badge>
+                            ) : null}
                           </div>
                           <span className="text-[11px] text-[var(--text-muted)]">
                             {new Date(v.chegou_em).toLocaleString("pt-BR", {
@@ -1118,11 +1114,6 @@ export function ClientDossierDrawer({
                         {v.resumo_atendimento ? (
                           <p className="mt-1.5 whitespace-pre-wrap rounded-lg bg-[var(--surface-card)]/70 p-2 text-[11px] text-[var(--text-secondary)]">
                             {v.resumo_atendimento}
-                          </p>
-                        ) : null}
-                        {v.motivo_cancelamento ? (
-                          <p className="mt-1.5 text-[11px] text-red-400">
-                            Motivo: {v.motivo_cancelamento}
                           </p>
                         ) : null}
                       </div>
