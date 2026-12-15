@@ -284,6 +284,19 @@ export async function updateCliente(
     patch.indicador_id = null;
   }
 
+  if (input.contrato_assinado !== undefined) {
+    patch.contrato_assinado = input.contrato_assinado;
+    patch.contrato_assinado_em = input.contrato_assinado
+      ? (existing.contrato_assinado_em ?? new Date().toISOString())
+      : null;
+  }
+  if (input.procuracao_assinada !== undefined) {
+    patch.procuracao_assinada = input.procuracao_assinada;
+    patch.procuracao_assinada_em = input.procuracao_assinada
+      ? (existing.procuracao_assinada_em ?? new Date().toISOString())
+      : null;
+  }
+
   if (Object.keys(patch).length === 0) {
     return existing;
   }

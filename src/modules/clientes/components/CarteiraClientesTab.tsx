@@ -97,9 +97,10 @@ export function CarteiraClientesTab({
     }
   }, []);
 
-  // Unico efeito de carga (elimina duplo fetch no submit!)
+  // Busca instantanea client-side (0ms) + busca no servidor apenas no submit ou CPF exato nao carregado
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const qs = new URLSearchParams();
     if (appliedQ.trim()) qs.set("q", appliedQ.trim());
     if (beneficioFiltro) qs.set("beneficio", beneficioFiltro);
@@ -107,23 +108,25 @@ export function CarteiraClientesTab({
     void fetchJsonSafe<{
       clientes?: CarteiraClienteDTO[];
       error?: string;
-    }>(`/api/clientes/carteira?${qs.toString()}`, { cache: "no-store" }).then(
-      (res) => {
-        if (!active) return;
-        if (!res.ok) {
-          setError(res.data?.error ?? "Falha ao carregar base de clientes.");
-          setClientes([]);
-        } else {
-          setError(null);
-          const list = res.data?.clientes ?? [];
-          setClientes(list);
-          void loadSensiveisLote(list.map((c) => c.id));
-        }
-        setLoading(false);
+    }>(`/api/clientes/carteira?${qs.toString()}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    }).then((res) => {
+      if (!active || controller.signal.aborted) return;
+      if (!res.ok) {
+        setError(res.data?.error ?? "Falha ao carregar base de clientes.");
+        setClientes([]);
+      } else {
+        setError(null);
+        const list = res.data?.clientes ?? [];
+        setClientes(list);
+        void loadSensiveisLote(list.map((c) => c.id));
       }
-    );
+      setLoading(false);
+    });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [appliedQ, beneficioFiltro, refreshKey, loadSensiveisLote]);
 
@@ -133,8 +136,25 @@ export function CarteiraClientesTab({
     setAppliedQ(q);
   }
 
+  const qNormalized = q.trim().toLocaleLowerCase("pt-BR");
+  const qDigits = q.replace(/\D/g, "");
+
   const clientesFiltrados = clientes
     .filter((cl) => {
+      if (qNormalized) {
+        const nomeMatch = cl.nome_completo
+          .toLocaleLowerCase("pt-BR")
+          .includes(qNormalized);
+        const cpfFull = sensiveisMap[cl.id]?.cpf ?? "";
+        const cpfDigits = cpfFull.replace(/\D/g, "");
+        const telDigits = (cl.telefone ?? "").replace(/\D/g, "");
+        const cpfMatch =
+          qDigits.length > 0 &&
+          (cpfDigits.includes(qDigits) ||
+            cl.cpf_mascarado.includes(qNormalized));
+        const telMatch = qDigits.length >= 3 && telDigits.includes(qDigits);
+        if (!nomeMatch && !cpfMatch && !telMatch) return false;
+      }
       if (contratoFiltro === "assinado" && !cl.contrato_assinado) return false;
       if (contratoFiltro === "pendente" && cl.contrato_assinado) return false;
       if (procuracaoFiltro === "assinada" && !cl.procuracao_assinada)
@@ -210,7 +230,8 @@ export function CarteiraClientesTab({
   }
 
   const activeCount = activeFilterChips.length;
-  const hasAnyFilter = appliedQ.trim() !== "" || activeCount > 0;
+  const hasAnyFilter =
+    q.trim() !== "" || appliedQ.trim() !== "" || activeCount > 0;
 
   function clearAllFilters() {
     if (beneficioFiltro !== "" || appliedQ.trim() !== "") {
@@ -622,8 +643,13 @@ export function CarteiraClientesTab({
                           <span className="relative inline-block">
                             <button
                               type="button"
-                              onClick={() => void copyCell(telFormatted, telKey)}
-                              title="Clique para copiar o telefone"
+                              onClick={() =>
+                                void copyCell(
+                                  telFormatted.replace(/\D/g, ""),
+                                  telKey
+                                )
+                              }
+                              title="Clique para copiar o telefone (apenas números)"
                               className="rounded px-1 -mx-1 transition hover:bg-[var(--surface-muted)] hover:text-[var(--brand-text)]"
                             >
                               {telFormatted}{" "}

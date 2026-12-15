@@ -495,8 +495,13 @@ export function ComercialTab({
                             <span>Tel:</span>
                             <button
                               type="button"
-                              onClick={() => void copyValue(telFormatted, telKey)}
-                              title="Clique para copiar o telefone"
+                              onClick={() =>
+                                void copyValue(
+                                  telFormatted.replace(/\D/g, ""),
+                                  telKey
+                                )
+                              }
+                              title="Clique para copiar o telefone (apenas números)"
                               className="text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
                             >
                               {telFormatted}
@@ -554,13 +559,13 @@ export function ComercialTab({
                         type="button"
                         variant="secondary"
                         size="sm"
-                        title="Abrir cofre CPF e Senha Gov.br"
+                        title="Abrir registros, ficha e cofre do cliente"
                         onClick={() =>
                           onOpenClientDrawer(item.cliente_id, "ficha")
                         }
                       >
                         <IconLock className="h-3.5 w-3.5" />
-                        Gov.br
+                        Registros
                       </Button>
                       <Button
                         type="button"
@@ -769,9 +774,12 @@ export function ComercialTab({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  void copyValue(telFormatted, telKey)
+                                  void copyValue(
+                                    telFormatted.replace(/\D/g, ""),
+                                    telKey
+                                  )
                                 }
-                                title="Clique para copiar o telefone"
+                                title="Clique para copiar o telefone (apenas números)"
                                 className="text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline"
                               >
                                 {telFormatted}
