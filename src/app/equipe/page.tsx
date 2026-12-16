@@ -127,6 +127,8 @@ export default function EquipePage() {
     email: string;
     inviteLink?: string | null;
     emailSent?: boolean;
+    smtpError?: string | null;
+    sentAt?: string | null;
   } | null>(null);
   const [copiedWelcome, setCopiedWelcome] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -416,7 +418,10 @@ export default function EquipePage() {
         ApiErrorPayload & {
           ok?: boolean;
           mode?: string;
+          email_enviado?: boolean;
+          smtp_error?: string | null;
           invite_link?: string | null;
+          sent_at?: string | null;
           email?: string;
           nome_completo?: string;
         }
@@ -433,18 +438,22 @@ export default function EquipePage() {
       }
 
       const generatedLink = res.data?.invite_link ?? null;
+      const mailOk = Boolean(res.data?.email_enviado);
+      const smtpErr = res.data?.smtp_error ?? null;
       setLastInvited({
         nome: item.nome_completo,
         email: item.email,
         inviteLink: generatedLink,
-        emailSent: !generatedLink,
+        emailSent: mailOk,
+        smtpError: smtpErr,
+        sentAt: res.data?.sent_at ?? new Date().toISOString(),
       });
       setCopiedWelcome(false);
       setFeedback({
-        tone: generatedLink ? "warning" : "info",
-        text: generatedLink
-          ? `Link direto de ativação gerado para ${item.nome_completo}! Clique em "Copiar mensagem para WhatsApp" acima para enviar.`
-          : `Novo link de convite enviado por e-mail para ${item.email}.`,
+        tone: mailOk ? "info" : "warning",
+        text: mailOk
+          ? `E-mail disparado pelo servidor SMTP para ${item.email} (${new Date().toLocaleTimeString("pt-BR")}). Peça para conferir também a caixa de Spam.`
+          : `O servidor SMTP não enviou o e-mail (${smtpErr ?? "limite ou domínio não verificado"}). Um link direto de ativação foi gerado abaixo — clique em "Copiar mensagem para WhatsApp".`,
       });
     } finally {
       setResendingId(null);
@@ -592,14 +601,39 @@ export default function EquipePage() {
             </form>
 
             {lastInvited ? (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs">
-                <div>
-                  <p className="font-semibold text-emerald-700 dark:text-emerald-300">
-                    Convite enviado para {lastInvited.nome} ({lastInvited.email})
-                  </p>
-                  <p className="mt-0.5 text-[var(--text-secondary)]">
-                    Envie também as instruções de acesso pelo WhatsApp com o link
-                    oficial do sistema.
+              <div
+                className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+                  lastInvited.emailSent
+                    ? "border-emerald-500/35 bg-emerald-500/10"
+                    : "border-amber-500/40 bg-amber-500/10"
+                }`}
+              >
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p
+                      className={`font-semibold ${
+                        lastInvited.emailSent
+                          ? "text-emerald-700 dark:text-emerald-300"
+                          : "text-amber-700 dark:text-amber-300"
+                      }`}
+                    >
+                      {lastInvited.emailSent
+                        ? `E-mail disparado para ${lastInvited.nome} (${lastInvited.email})`
+                        : `E-mail NÃO enviado pelo SMTP — link direto gerado para ${lastInvited.nome}`}
+                    </p>
+                    <Badge tone={lastInvited.emailSent ? "success" : "warning"}>
+                      {lastInvited.emailSent ? "SMTP OK" : "Link manual"}
+                    </Badge>
+                  </div>
+                  {lastInvited.smtpError ? (
+                    <p className="font-mono text-[11px] text-amber-700 dark:text-amber-300">
+                      Motivo SMTP: {lastInvited.smtpError}
+                    </p>
+                  ) : null}
+                  <p className="text-[var(--text-secondary)]">
+                    {lastInvited.emailSent
+                      ? "Disparo aceito pelo servidor de e-mail. Você também pode copiar as instruções abaixo para enviar no WhatsApp."
+                      : "Clique no botão ao lado para copiar a mensagem já com o link exclusivo de ativação e enviar pelo WhatsApp."}
                   </p>
                 </div>
                 <Button
