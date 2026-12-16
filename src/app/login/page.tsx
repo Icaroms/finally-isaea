@@ -41,7 +41,14 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const erro = new URLSearchParams(window.location.search).get("erro");
+    if (erro === "convite_invalido") {
+      return "O link de convite expirou ou já foi utilizado. Solicite um novo link ao administrador em Equipe e Acessos.";
+    }
+    return null;
+  });
   const [colaborador, setColaborador] = useState<MeResponse | null>(null);
 
   useEffect(() => {

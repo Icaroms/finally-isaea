@@ -78,6 +78,19 @@ export default function MfaPage() {
   const [code, setCode] = useState("");
   const [unauthenticated, setUnauthenticated] = useState(false);
 
+  // Definir / alterar senha de acesso (essencial no primeiro acesso via convite)
+  const [isPrimeiroAcesso] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("primeiro_acesso") === "1";
+  });
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
+
   const loadStatus = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
@@ -119,6 +132,57 @@ export default function MfaPage() {
       active = false;
     };
   }, []);
+
+  async function handleSavePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordFeedback(null);
+
+    if (newPassword.length < 8) {
+      setPasswordFeedback({
+        tone: "error",
+        text: "A senha deve ter pelo menos 8 caracteres.",
+      });
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setPasswordFeedback({
+        tone: "error",
+        text: "As senhas digitadas não coincidem.",
+      });
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const res = await fetchJsonSafe<{
+        ok?: boolean;
+        error?: string;
+        request_id?: string;
+      }>("/api/auth/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: newPassword }),
+      });
+
+      if (!res.ok) {
+        setPasswordFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Não foi possível salvar a senha.",
+        });
+        return;
+      }
+
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordFeedback({
+        tone: "success",
+        text: "Senha salva com sucesso! Agora você já pode entrar em /login com seu e-mail e esta senha.",
+      });
+    } finally {
+      setSavingPassword(false);
+    }
+  }
 
   async function handleStartEnroll() {
     setSubmitting(true);
@@ -189,10 +253,84 @@ export default function MfaPage() {
 
   return (
     <AppShell
-      title="Seguranca e MFA"
-      subtitle="Autenticacao em dois fatores (TOTP) e elevacao de sessao aal2"
+      title="Segurança da Conta e MFA"
+      subtitle="Defina sua senha de acesso e ative a autenticação em dois fatores (TOTP)"
     >
       <div className="mx-auto max-w-2xl space-y-6">
+        {!loading && !unauthenticated ? (
+          <Card
+            className={`p-6 sm:p-8 ${
+              isPrimeiroAcesso ? "border-[var(--brand-primary)]/60" : ""
+            }`}
+          >
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-semibold text-[var(--text-primary)]">
+                  {isPrimeiroAcesso
+                    ? "1. Defina sua senha de acesso"
+                    : "Senha de Acesso"}
+                </h2>
+                {isPrimeiroAcesso ? (
+                  <Badge tone="brand">Primeiro acesso</Badge>
+                ) : null}
+              </div>
+              <p className="text-sm text-[var(--text-muted)]">
+                Crie ou atualize sua senha para conseguir entrar normalmente na
+                tela de login quando precisar.
+              </p>
+            </div>
+
+            <form onSubmit={handleSavePassword} className="mt-5 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <FieldLabel htmlFor="new-password">
+                    Nova senha (mín. 8 caracteres)
+                  </FieldLabel>
+                  <Input
+                    id="new-password"
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Digite uma senha forte"
+                    className="mt-1"
+                  />
+                </div>
+                <div>
+                  <FieldLabel htmlFor="confirm-password">
+                    Confirmar nova senha
+                  </FieldLabel>
+                  <Input
+                    id="confirm-password"
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Repita a senha"
+                    className="mt-1"
+                  />
+                </div>
+              </div>
+
+              {passwordFeedback ? (
+                <Alert tone={passwordFeedback.tone} className="text-xs">
+                  {passwordFeedback.text}
+                </Alert>
+              ) : null}
+
+              <div className="flex justify-end">
+                <Button type="submit" disabled={savingPassword}>
+                  {savingPassword ? "Salvando senha..." : "Salvar senha"}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        ) : null}
+
         <Card className="p-6 sm:p-8">
           <div className="space-y-1.5">
             <h2 className="text-lg font-semibold text-[var(--text-primary)]">
