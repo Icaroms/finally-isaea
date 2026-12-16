@@ -868,6 +868,17 @@ export default function EquipePage() {
                           <div className="inline-flex flex-wrap items-center justify-end gap-2">
                             <button
                               type="button"
+                              disabled={resendingId === item.id}
+                              onClick={() => void handleResendInvite(item)}
+                              title="Enviar link de acesso / definição de senha por e-mail"
+                              className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-card)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)] disabled:opacity-50"
+                            >
+                              {resendingId === item.id
+                                ? "Enviando..."
+                                : "Link de senha"}
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => {
                                 setOffboardTarget(item);
                                 setOffboardMotivo("");
