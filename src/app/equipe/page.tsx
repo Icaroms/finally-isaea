@@ -28,6 +28,10 @@ interface ColaboradorItem {
   papel: Papel;
   status: "ativo" | "inativo";
   cargo_funcao_id?: string | null;
+  email_confirmado?: boolean;
+  convidado_em?: string | null;
+  ultimo_acesso_em?: string | null;
+  estado_acesso?: "ativo" | "convite_pendente" | "inativo";
   criado_em: string;
   desativado_em: string | null;
 }
@@ -447,9 +451,14 @@ export default function EquipePage() {
     }
   }
 
-  async function handleDeleteHistorico(item: ColaboradorItem) {
+  async function handleDeleteHistorico(
+    item: ColaboradorItem,
+    isPendingInvite = false
+  ) {
     const confirmed = window.confirm(
-      `Remover ${item.nome_completo} da lista de colaboradores arquivados?`
+      isPendingInvite
+        ? `Cancelar o convite de ${item.nome_completo} (${item.email}) e remover completamente do banco?`
+        : `Remover ${item.nome_completo} da lista de colaboradores arquivados?`
     );
     if (!confirmed) return;
 
@@ -476,10 +485,11 @@ export default function EquipePage() {
 
       setFeedback({
         tone: "info",
-        text:
-          res.data?.mode === "hidden"
+        text: isPendingInvite
+          ? `Convite de ${item.nome_completo} cancelado e removido completamente do sistema.`
+          : res.data?.mode === "hidden"
             ? `${item.nome_completo} removido do historico visual (registros antigos de clientes preservados por auditoria).`
-            : `${item.nome_completo} excluido definitivamente do historico.`,
+            : `${item.nome_completo} excluido definitivamente do banco e do Auth.`,
       });
       await loadEquipe();
     } finally {
@@ -770,26 +780,58 @@ export default function EquipePage() {
                         </Select>
                       </td>
                       <td className="px-4 py-3">
-                        <Badge
-                          tone={item.status === "ativo" ? "success" : "neutral"}
-                        >
-                          {item.status}
-                        </Badge>
+                        {item.estado_acesso === "convite_pendente" ? (
+                          <div className="space-y-0.5">
+                            <Badge tone="warning">Convite pendente</Badge>
+                            <p className="text-[10px] text-[var(--text-muted)]">
+                              Ainda não confirmou o link
+                            </p>
+                          </div>
+                        ) : item.status === "ativo" ? (
+                          <div className="space-y-0.5">
+                            <Badge tone="success">Ativo</Badge>
+                            {item.ultimo_acesso_em ? (
+                              <p className="text-[10px] text-[var(--text-muted)]">
+                                Acesso:{" "}
+                                {new Date(
+                                  item.ultimo_acesso_em
+                                ).toLocaleDateString("pt-BR")}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <Badge tone="neutral">Desligado</Badge>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {item.status === "ativo" ? (
+                        {item.estado_acesso === "convite_pendente" ? (
                           <div className="inline-flex flex-wrap items-center justify-end gap-2">
                             <button
                               type="button"
                               disabled={resendingId === item.id}
                               onClick={() => void handleResendInvite(item)}
-                              title="Reenviar e-mail de convite com novo link de ativação"
+                              title="Reenviar convite ou gerar novo link de ativação"
                               className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-card)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-text)] disabled:opacity-50"
                             >
                               {resendingId === item.id
-                                ? "Reenviando..."
+                                ? "Enviando..."
                                 : "Reenviar convite"}
                             </button>
+                            <button
+                              type="button"
+                              disabled={deletingHistId === item.id}
+                              onClick={() =>
+                                void handleDeleteHistorico(item, true)
+                              }
+                              className="rounded-lg border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 transition hover:bg-red-50 disabled:opacity-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/50"
+                            >
+                              {deletingHistId === item.id
+                                ? "Cancelando..."
+                                : "Cancelar convite"}
+                            </button>
+                          </div>
+                        ) : item.status === "ativo" ? (
+                          <div className="inline-flex flex-wrap items-center justify-end gap-2">
                             <button
                               type="button"
                               onClick={() => {
