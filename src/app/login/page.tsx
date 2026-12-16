@@ -50,6 +50,8 @@ export default function LoginPage() {
     return null;
   });
   const [colaborador, setColaborador] = useState<MeResponse | null>(null);
+  const [sendingReset, setSendingReset] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -116,6 +118,40 @@ export default function LoginPage() {
       setErrorMessage("Falha de comunicacao ao tentar autenticar.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleForgotPassword() {
+    if (!email.trim()) {
+      setErrorMessage(
+        "Digite seu e-mail corporativo acima antes de solicitar o link de senha."
+      );
+      return;
+    }
+    setSendingReset(true);
+    setErrorMessage(null);
+    setResetFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{ message?: string; error?: string }>(
+        "/api/auth/forgot-password",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: email.trim() }),
+        }
+      );
+      if (!res.ok) {
+        setErrorMessage(
+          res.data?.error ?? "Não foi possível enviar o link agora."
+        );
+        return;
+      }
+      setResetFeedback(
+        res.data?.message ??
+          "Link de definição/redefinição de senha enviado. Confira sua caixa de entrada e spam."
+      );
+    } finally {
+      setSendingReset(false);
     }
   }
 
@@ -307,9 +343,28 @@ export default function LoginPage() {
                   </Alert>
                 ) : null}
 
+                {resetFeedback ? (
+                  <Alert tone="success" role="status" className="text-xs">
+                    {resetFeedback}
+                  </Alert>
+                ) : null}
+
                 <Button type="submit" disabled={loading} className="w-full py-2.5">
                   {loading ? "Entrando..." : "Entrar no GestorPrev"}
                 </Button>
+
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    disabled={sendingReset}
+                    onClick={() => void handleForgotPassword()}
+                    className="text-xs font-medium text-[var(--brand-text)] hover:underline disabled:opacity-50"
+                  >
+                    {sendingReset
+                      ? "Enviando link de acesso..."
+                      : "Esqueci minha senha / Primeiro acesso"}
+                  </button>
+                </div>
               </form>
             )}
           </Card>
