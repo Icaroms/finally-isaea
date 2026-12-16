@@ -108,10 +108,15 @@ function createDefaultAdminGateway(): AdminGateway {
       });
 
       if (!generated.error && generated.data.user?.id) {
+        const hashedToken = generated.data.properties?.hashed_token;
+        const base = redirectTo.replace(/\/auth\/callback$/, "");
+        const directLink = hashedToken
+          ? `${base}/auth/callback?token_hash=${encodeURIComponent(hashedToken)}&type=invite`
+          : (generated.data.properties?.action_link ?? null);
         return {
           authUserId: generated.data.user.id,
           error: null,
-          inviteLink: generated.data.properties?.action_link ?? null,
+          inviteLink: directLink,
           emailSent: false,
         };
       }
@@ -267,7 +272,9 @@ export async function inviteColaborador(
     throw new ColaboradorServiceError(
       409,
       "EMAIL_ALREADY_EXISTS",
-      "Ja existe colaborador cadastrado com este e-mail.",
+      existingByEmail.status === "inativo"
+        ? "Este e-mail pertence a um colaborador desligado/arquivado. Remova-o em Desligados/Arquivados ou utilize outro e-mail."
+        : "Ja existe colaborador cadastrado com este e-mail.",
       meta.requestId
     );
   }

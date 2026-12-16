@@ -29,7 +29,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(`${origin}/login?erro=convite_invalido`);
     }
 
-    return NextResponse.redirect(`${origin}/mfa`);
+    const isOnboarding =
+      rawType === "invite" || rawType === "magiclink" || rawType === "recovery";
+    return NextResponse.redirect(
+      `${origin}/mfa${isOnboarding ? "?primeiro_acesso=1" : ""}`
+    );
   }
 
   if (code) {
@@ -39,7 +43,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(`${origin}/login?erro=convite_invalido`);
     }
 
-    return NextResponse.redirect(`${origin}/mfa`);
+    const isOnboarding =
+      rawType === "invite" || rawType === "magiclink" || rawType === "recovery";
+    return NextResponse.redirect(
+      `${origin}/mfa${isOnboarding ? "?primeiro_acesso=1" : ""}`
+    );
   }
 
   return NextResponse.redirect(`${origin}/login?erro=convite_invalido`);

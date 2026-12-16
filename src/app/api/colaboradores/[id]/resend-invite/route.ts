@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { getPublicSupabaseEnv } from "@/infra/env";
 import { createSupabaseAdminClient } from "@/infra/supabase/admin";
@@ -98,8 +99,12 @@ export async function POST(
       mode = "invite";
       emailSent = true;
     } else {
-      // 2. Usuario ja existe em auth.users (convite pendente): dispara e-mail real via OTP / Magic Link pelo SMTP
-      const { error: otpError } = await supabase.auth.signInWithOtp({
+      // 2. Usa client stateless (sem poluir cookies PKCE do admin) para disparar e-mail real via SMTP
+      const { supabaseUrl, supabaseKey } = getPublicSupabaseEnv();
+      const statelessAuth = createClient(supabaseUrl, supabaseKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { error: otpError } = await statelessAuth.auth.signInWithOtp({
         email: target.email,
         options: {
           emailRedirectTo: redirectTo,
@@ -113,17 +118,22 @@ export async function POST(
       } else {
         smtpError = otpError.message || inviteError.message;
 
-        // 3. Se o proprio SMTP recusou (ex.: rate limit ou dominio nao verificado), gera link direto para copia
+        // 3. Se o proprio SMTP recusou, gera link direto com token_hash (funciona em qualquer dispositivo sem PKCE)
         const generated = await adminClient.auth.admin.generateLink({
           type: "magiclink",
           email: target.email,
           options: { redirectTo },
         });
 
-        if (!generated.error && generated.data.properties?.action_link) {
+        const hashedToken = generated.data?.properties?.hashed_token;
+        const directLink = hashedToken
+          ? `${baseUrl}/auth/callback?token_hash=${encodeURIComponent(hashedToken)}&type=magiclink`
+          : (generated.data?.properties?.action_link ?? null);
+
+        if (!generated.error && directLink) {
           mode = "link";
           emailSent = false;
-          inviteLink = generated.data.properties.action_link;
+          inviteLink = directLink;
         } else {
           await recordColaboradorAudit(supabase, {
             acao: "reenviar_convite_colaborador",
