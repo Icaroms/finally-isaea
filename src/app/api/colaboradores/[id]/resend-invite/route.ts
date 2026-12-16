@@ -82,55 +82,70 @@ export async function POST(
     const baseUrl = getPublicSupabaseEnv().appUrl.replace(/\/+$/, "");
     const redirectTo = `${baseUrl}/auth/callback`;
     const adminClient = createSupabaseAdminClient();
-    let mode: "invite" | "recovery" | "link" = "invite";
+    let mode: "invite" | "email_otp" | "link" = "invite";
+    let emailSent = false;
+    let smtpError: string | null = null;
     let inviteLink: string | null = null;
 
+    // 1. Tenta inviteUserByEmail (funciona se ainda nao houver registro em auth.users)
     const { error: inviteError } =
       await adminClient.auth.admin.inviteUserByEmail(target.email, {
         data: { nome_completo: target.nome_completo },
         redirectTo,
       });
 
-    if (inviteError) {
-      const inviteGen = await adminClient.auth.admin.generateLink({
-        type: "invite",
+    if (!inviteError) {
+      mode = "invite";
+      emailSent = true;
+    } else {
+      // 2. Usuario ja existe em auth.users (convite pendente): dispara e-mail real via OTP / Magic Link pelo SMTP
+      const { error: otpError } = await supabase.auth.signInWithOtp({
         email: target.email,
         options: {
-          data: { nome_completo: target.nome_completo },
-          redirectTo,
+          emailRedirectTo: redirectTo,
+          shouldCreateUser: false,
         },
       });
 
-      const generated =
-        !inviteGen.error && inviteGen.data.properties?.action_link
-          ? inviteGen
-          : await adminClient.auth.admin.generateLink({
-              type: "magiclink",
-              email: target.email,
-              options: { redirectTo },
-            });
-
-      if (!generated.error && generated.data.properties?.action_link) {
-        mode = "link";
-        inviteLink = generated.data.properties.action_link;
+      if (!otpError) {
+        mode = "email_otp";
+        emailSent = true;
       } else {
-        await recordColaboradorAudit(supabase, {
-          acao: "reenviar_convite_colaborador",
-          entidade: "colaboradores",
-          entidadeId: target.id,
-          sucesso: false,
-          detalhes: { motivo: "falha_auth_invite_e_link" },
-          enderecoIp: meta.enderecoIp,
-          userAgent: meta.userAgent,
-          requestId: meta.requestId,
+        smtpError = otpError.message || inviteError.message;
+
+        // 3. Se o proprio SMTP recusou (ex.: rate limit ou dominio nao verificado), gera link direto para copia
+        const generated = await adminClient.auth.admin.generateLink({
+          type: "magiclink",
+          email: target.email,
+          options: { redirectTo },
         });
 
-        throw new AppServiceError(
-          400,
-          "RESEND_INVITE_FAILED",
-          "Nao foi possivel gerar o link de convite agora. Tente novamente em instantes.",
-          meta.requestId
-        );
+        if (!generated.error && generated.data.properties?.action_link) {
+          mode = "link";
+          emailSent = false;
+          inviteLink = generated.data.properties.action_link;
+        } else {
+          await recordColaboradorAudit(supabase, {
+            acao: "reenviar_convite_colaborador",
+            entidade: "colaboradores",
+            entidadeId: target.id,
+            sucesso: false,
+            detalhes: {
+              motivo: "falha_smtp_e_link",
+              smtp_error: smtpError,
+            },
+            enderecoIp: meta.enderecoIp,
+            userAgent: meta.userAgent,
+            requestId: meta.requestId,
+          });
+
+          throw new AppServiceError(
+            400,
+            "RESEND_INVITE_FAILED",
+            `Falha ao enviar e-mail (${smtpError}).`,
+            meta.requestId
+          );
+        }
       }
     }
 
@@ -139,7 +154,12 @@ export async function POST(
       entidade: "colaboradores",
       entidadeId: target.id,
       sucesso: true,
-      detalhes: { email: target.email, mode },
+      detalhes: {
+        email: target.email,
+        mode,
+        email_enviado: emailSent,
+        smtp_error: smtpError,
+      },
       enderecoIp: meta.enderecoIp,
       userAgent: meta.userAgent,
       requestId: meta.requestId,
@@ -149,7 +169,10 @@ export async function POST(
       {
         ok: true,
         mode,
+        email_enviado: emailSent,
+        smtp_error: smtpError,
         invite_link: inviteLink,
+        sent_at: new Date().toISOString(),
         email: target.email,
         nome_completo: target.nome_completo,
       },
