@@ -10,6 +10,10 @@ export interface ColaboradorRecord {
   status: "ativo" | "inativo";
   cargo_funcao_id?: string | null;
   oculto_historico?: boolean;
+  email_confirmado?: boolean;
+  convidado_em?: string | null;
+  ultimo_acesso_em?: string | null;
+  estado_acesso?: "ativo" | "convite_pendente" | "inativo";
   criado_em: string;
   atualizado_em: string;
   criado_por: string | null;
@@ -24,6 +28,10 @@ export interface ColaboradorPublicDTO {
   papel: PapelColaborador;
   status: "ativo" | "inativo";
   cargo_funcao_id?: string | null;
+  email_confirmado?: boolean;
+  convidado_em?: string | null;
+  ultimo_acesso_em?: string | null;
+  estado_acesso?: "ativo" | "convite_pendente" | "inativo";
   criado_em: string;
   atualizado_em: string;
   desativado_em: string | null;
@@ -39,6 +47,12 @@ export function toColaboradorPublicDTO(
     papel: record.papel,
     status: record.status,
     cargo_funcao_id: record.cargo_funcao_id ?? null,
+    email_confirmado: record.email_confirmado,
+    convidado_em: record.convidado_em ?? null,
+    ultimo_acesso_em: record.ultimo_acesso_em ?? null,
+    estado_acesso:
+      record.estado_acesso ??
+      (record.status === "inativo" ? "inativo" : "ativo"),
     criado_em: record.criado_em,
     atualizado_em: record.atualizado_em,
     desativado_em: record.desativado_em,
@@ -110,6 +124,16 @@ export async function findColaboradorByEmail(
 export async function listAllColaboradores(
   supabase: SupabaseClient
 ): Promise<{ data: ColaboradorRecord[]; error: string | null }> {
+  if (typeof supabase.rpc === "function") {
+    const rpcRes = await supabase.rpc("listar_colaboradores_com_status_auth");
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      return {
+        data: rpcRes.data as ColaboradorRecord[],
+        error: null,
+      };
+    }
+  }
+
   const { data, error } = await supabase
     .from("colaboradores")
     .select(COLABORADOR_COLUMNS)

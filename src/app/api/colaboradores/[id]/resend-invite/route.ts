@@ -92,11 +92,23 @@ export async function POST(
       });
 
     if (inviteError) {
-      const generated = await adminClient.auth.admin.generateLink({
-        type: "magiclink",
+      const inviteGen = await adminClient.auth.admin.generateLink({
+        type: "invite",
         email: target.email,
-        options: { redirectTo },
+        options: {
+          data: { nome_completo: target.nome_completo },
+          redirectTo,
+        },
       });
+
+      const generated =
+        !inviteGen.error && inviteGen.data.properties?.action_link
+          ? inviteGen
+          : await adminClient.auth.admin.generateLink({
+              type: "magiclink",
+              email: target.email,
+              options: { redirectTo },
+            });
 
       if (!generated.error && generated.data.properties?.action_link) {
         mode = "link";
