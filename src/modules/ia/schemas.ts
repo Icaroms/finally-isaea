@@ -1,5 +1,38 @@
 import { z } from "zod";
 
+export const DOCUMENTO_SLOT_KEYS = [
+  "rg",
+  "cpf",
+  "comprovante_residencia",
+  "procuracao",
+  "contrato",
+  "ctps",
+  "certidao_civil",
+  "cadunico",
+  "grupo_familiar",
+  "documento_medico",
+  "gps",
+  "dut",
+  "cat",
+  "ppp",
+  "ltcat",
+  "autodeclaracao_rural",
+  "dap",
+  "carteira_inscricao_rural",
+  "documento_imovel_rural",
+  "documento_locatario",
+  "contribuicao_segurado_especial",
+  "ctc",
+  "cts",
+  "rais",
+  "extrato_analitico",
+  "outro",
+] as const;
+
+export type DocumentoSlotKey = (typeof DOCUMENTO_SLOT_KEYS)[number];
+
+export const documentoSlotKeySchema = z.enum(DOCUMENTO_SLOT_KEYS);
+
 export const resumoHistoricoOutputSchema = z.object({
   visao_geral: z
     .string()
@@ -49,16 +82,26 @@ export const analiseDocumentoOutputSchema = z.object({
     .describe(
       "Explicacao curta em 1 frase sobre a conferencia de titularidade entre o documento e o cliente da pasta."
     ),
+  categoria_checklist: documentoSlotKeySchema.describe(
+    "Categoria principal do documento para o checklist de protocolo INSS."
+  ),
+  categorias_adicionais: z
+    .array(documentoSlotKeySchema)
+    .max(6)
+    .default([])
+    .describe(
+      "Se o mesmo PDF/imagem contiver mais de um tipo de documento (ex: RG com numero do CPF junto, ou contrato e procuracao juntos), liste as categorias adicionais aqui."
+    ),
   tipo_documento: z
     .string()
     .describe(
-      "Classificacao curta do documento (ex: Laudo Medico, Atestado, Exame de Imagem, Receituario, Contrato, Procuracao, Documento de Identidade, Carta INSS, Comprovante, Outro)."
+      "Classificacao curta do documento (ex: Laudo Medico, Atestado, Exame de Imagem, RG, CIN, CPF, Comprovante de Residencia, Procuracao, Contrato, CadUnico, CTPS, GPS, Outro)."
     ),
   data_documento: z
     .string()
     .nullable()
     .describe(
-      "Data de emissao identificada no documento no formato DD/MM/AAAA, ou null se nao constar."
+      "Data de emissao ou atualizacao identificada no documento no formato DD/MM/AAAA, ou null se nao constar."
     ),
   cid_principal: z
     .string()
@@ -79,16 +122,59 @@ export const analiseDocumentoOutputSchema = z.object({
     ),
   pendencias_identificadas: z
     .array(z.string())
-    .max(6)
+    .max(8)
     .describe(
-      "Eventuais falhas ou pontos de atencao no documento (ex: sem assinatura/CRM, sem data, laudo antigo, nao indica incapacidade laboral)."
+      "Eventuais falhas ou pontos de atencao no documento (ex: sem assinatura/CRM, sem data, laudo antigo, nao indica incapacidade laboral, comprovante vencido)."
     ),
   beneficio_sugerido: z
     .string()
     .nullable()
     .describe(
-      "Sugestao meramente orientativa de beneficio compativel (ex: Auxilio-Doenca, BPC 87, Aposentadoria por Invalidez), ou null se nao aplicavel."
+      "Sugestao meramente orientativa de beneficio compativel (ex: Auxilio-Doenca, BPC 87, BPC 88, Aposentadoria), ou null se nao aplicavel."
     ),
+  rg_detalhes: z
+    .object({
+      formato: z.enum(["cin_novo", "rg_antigo", "indeterminado"]),
+      data_expedicao: z.string().nullable(),
+      cliente_assina: z.enum(["assina", "nao_assina", "indeterminado"]),
+      possui_cpf_no_documento: z.boolean(),
+    })
+    .nullable()
+    .default(null)
+    .describe(
+      "Preencha apenas se o documento for RG ou CIN. Em cliente_assina, marque nao_assina se constar 'NAO ASSINA', 'ANALFABETO', 'IMPRESSAO DIGITAL' ou campo de assinatura vazio/traco."
+    ),
+  cadunico_detalhes: z
+    .object({
+      data_ultima_atualizacao: z.string().nullable(),
+      qtd_pessoas_grupo_familiar: z.number().int().min(1).max(30).nullable(),
+      renda_per_capita_texto: z.string().nullable(),
+      endereco_resumido: z.string().nullable(),
+    })
+    .nullable()
+    .default(null)
+    .describe("Preencha apenas se o documento for Folha Resumo / Comprovante do CadUnico."),
+  procuracao_contrato_detalhes: z
+    .object({
+      assinado: z.enum(["sim", "nao", "indeterminado"]),
+      assinatura_a_rogo: z.boolean(),
+      possui_duas_testemunhas: z.boolean(),
+      datado: z.boolean(),
+    })
+    .nullable()
+    .default(null)
+    .describe(
+      "Preencha apenas se o documento for Procuracao ou Contrato."
+    ),
+  comprovante_residencia_detalhes: z
+    .object({
+      em_nome_do_titular: z.enum(["sim", "nao", "indeterminado"]),
+      data_emissao: z.string().nullable(),
+      endereco_resumido: z.string().nullable(),
+    })
+    .nullable()
+    .default(null)
+    .describe("Preencha apenas se o documento for Comprovante de Residencia."),
 });
 
 export type AnaliseDocumentoOutput = z.infer<

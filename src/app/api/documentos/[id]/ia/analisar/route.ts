@@ -8,6 +8,11 @@ import { mapAppErrorResponse } from "@/shared/service-error";
 export const maxDuration = 60;
 
 const uuidSchema = z.string().uuid();
+const bodySchema = z
+  .object({
+    force: z.boolean().optional(),
+  })
+  .optional();
 
 export async function POST(
   request: NextRequest,
@@ -23,9 +28,24 @@ export async function POST(
     return jsonNoStore({ error: "Identificador de documento invalido." }, 400);
   }
 
+  let force = false;
+  const rawText = await request.text();
+  if (rawText.trim().length > 0) {
+    try {
+      const parsed = bodySchema.safeParse(JSON.parse(rawText));
+      if (parsed.success && parsed.data?.force) {
+        force = true;
+      }
+    } catch {
+      return jsonNoStore({ error: "Corpo da requisicao invalido." }, 400);
+    }
+  }
+
   try {
     const supabase = await createSupabaseServerClient();
-    const resultado = await analisarDocumentoCliente(supabase, id, meta);
+    const resultado = await analisarDocumentoCliente(supabase, id, meta, {
+      force,
+    });
     return jsonNoStore(resultado, 200);
   } catch (error) {
     return mapAppErrorResponse(error, meta.requestId);
