@@ -33,10 +33,26 @@ export const resumoHistoricoOutputSchema = z.object({
 export type ResumoHistoricoOutput = z.infer<typeof resumoHistoricoOutputSchema>;
 
 export const analiseDocumentoOutputSchema = z.object({
+  titular_identificado: z
+    .string()
+    .nullable()
+    .describe(
+      "Nome completo da pessoa/paciente/outorgante que aparece escrito dentro do documento (ou null se nao houver nome legivel)."
+    ),
+  titularidade_status: z
+    .enum(["compativel", "divergente", "nao_identificado"])
+    .describe(
+      "compativel se o documento pertence ao titular da pasta (tolerando pequenos erros de grafia ou abreviacao); divergente se pertence claramente a outra pessoa; nao_identificado se nao houver nome no documento."
+    ),
+  titularidade_justificativa: z
+    .string()
+    .describe(
+      "Explicacao curta em 1 frase sobre a conferencia de titularidade entre o documento e o cliente da pasta."
+    ),
   tipo_documento: z
     .string()
     .describe(
-      "Classificacao curta do documento (ex: Laudo Medico, Atestado, Exame de Imagem, Receituario, Carta INSS, Comprovante, Outro)."
+      "Classificacao curta do documento (ex: Laudo Medico, Atestado, Exame de Imagem, Receituario, Contrato, Procuracao, Documento de Identidade, Carta INSS, Comprovante, Outro)."
     ),
   data_documento: z
     .string()

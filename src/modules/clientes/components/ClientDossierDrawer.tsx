@@ -1310,13 +1310,28 @@ export function ClientDossierDrawer({
               ) : null}
 
               {analiseDoc ? (
-                <div className="space-y-3 rounded-xl border border-[var(--brand-primary)]/40 bg-[var(--surface-muted)]/40 p-4 text-xs">
+                <div
+                  className={`space-y-3 rounded-xl border p-4 text-xs ${
+                    analiseDoc.analise.titularidade_status === "divergente"
+                      ? "border-red-500/60 bg-red-950/20"
+                      : "border-[var(--brand-primary)]/40 bg-[var(--surface-muted)]/40"
+                  }`}
+                >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="font-semibold text-[var(--text-primary)]">
                         Leitura inteligente: {analiseDoc.documento.nome_original}
                       </p>
                       <div className="mt-1 flex flex-wrap gap-1.5">
+                        {analiseDoc.analise.titularidade_status ===
+                        "divergente" ? (
+                          <Badge tone="danger">Titular divergente</Badge>
+                        ) : analiseDoc.analise.titularidade_status ===
+                          "compativel" ? (
+                          <Badge tone="success">Titular confirmado</Badge>
+                        ) : (
+                          <Badge tone="warning">Titular não identificado</Badge>
+                        )}
                         <Badge tone="brand">
                           {analiseDoc.analise.tipo_documento}
                         </Badge>
@@ -1340,6 +1355,32 @@ export function ClientDossierDrawer({
                       Fechar
                     </button>
                   </div>
+
+                  {analiseDoc.analise.titularidade_status === "divergente" ? (
+                    <Alert tone="error" className="text-xs">
+                      <p className="font-semibold">
+                        ALERTA: Este documento parece pertencer a outra pessoa!
+                      </p>
+                      <p className="mt-0.5">
+                        {analiseDoc.analise.titular_identificado
+                          ? `Titular no arquivo: ${analiseDoc.analise.titular_identificado}. `
+                          : ""}
+                        {analiseDoc.analise.titularidade_justificativa}
+                      </p>
+                      <p className="mt-1 text-[11px] opacity-90">
+                        As ações de aplicar CIDs na ficha e salvar nas
+                        atualizações foram bloqueadas para evitar contaminação
+                        dos dados deste cliente.
+                      </p>
+                    </Alert>
+                  ) : analiseDoc.analise.titularidade_status ===
+                    "nao_identificado" ? (
+                    <Alert tone="warning" className="text-xs">
+                      Não foi possível identificar o nome do titular neste
+                      arquivo. Confira visualmente antes de aplicar dados na
+                      ficha.
+                    </Alert>
+                  ) : null}
 
                   {analiseDoc.analise.cid_principal ||
                   analiseDoc.analise.cids_secundarios.length > 0 ? (
@@ -1388,32 +1429,36 @@ export function ClientDossierDrawer({
                     </div>
                   ) : null}
 
-                  <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-2.5">
-                    {analiseDoc.analise.cid_principal ||
-                    analiseDoc.analise.cids_secundarios.length > 0 ? (
+                  {analiseDoc.analise.titularidade_status !== "divergente" ? (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+                      {analiseDoc.analise.cid_principal ||
+                      analiseDoc.analise.cids_secundarios.length > 0 ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={aplicandoCids}
+                          onClick={() => void handleAplicarCidsNaFicha()}
+                        >
+                          {aplicandoCids
+                            ? "Aplicando..."
+                            : "Aplicar CIDs na Ficha"}
+                        </Button>
+                      ) : null}
                       <Button
                         type="button"
                         size="sm"
-                        disabled={aplicandoCids}
-                        onClick={() => void handleAplicarCidsNaFicha()}
+                        variant="secondary"
+                        disabled={salvandoAnaliseChat}
+                        onClick={() =>
+                          void handleSalvarAnaliseComoAtualizacao()
+                        }
                       >
-                        {aplicandoCids
-                          ? "Aplicando..."
-                          : "Aplicar CIDs na Ficha"}
+                        {salvandoAnaliseChat
+                          ? "Salvando..."
+                          : "Salvar resumo nas Atualizações"}
                       </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      disabled={salvandoAnaliseChat}
-                      onClick={() => void handleSalvarAnaliseComoAtualizacao()}
-                    >
-                      {salvandoAnaliseChat
-                        ? "Salvando..."
-                        : "Salvar resumo nas Atualizações"}
-                    </Button>
-                  </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
