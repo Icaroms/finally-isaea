@@ -53,6 +53,14 @@ import type {
   AnaliseDocumentoResult,
   ResumoHistoricoResult,
 } from "@/modules/ia/service";
+import {
+  auditarPastaPorBeneficio,
+  BENEFICIO_CHECKLIST_KEYS,
+  BENEFICIO_CHECKLISTS,
+  mapClienteBeneficioToChecklist,
+  type BeneficioChecklistKey,
+} from "@/modules/ia/beneficios-checklist";
+import { analiseDocumentoOutputSchema } from "@/modules/ia/schemas";
 
 async function computeFileSha256Hex(file: File): Promise<string> {
   const buf = await file.arrayBuffer();
@@ -158,6 +166,15 @@ export function ClientDossierDrawer({
   const [analiseDocErro, setAnaliseDocErro] = useState<string | null>(null);
   const [aplicandoCids, setAplicandoCids] = useState(false);
   const [salvandoAnaliseChat, setSalvandoAnaliseChat] = useState(false);
+  const [beneficioAuditoria, setBeneficioAuditoria] =
+    useState<BeneficioChecklistKey>("bpc_87");
+  const [auditandoPasta, setAuditandoPasta] = useState(false);
+  const [auditProgresso, setAuditProgresso] = useState<{
+    atual: number;
+    total: number;
+  } | null>(null);
+  const [gerandoZip, setGerandoZip] = useState(false);
+  const [copiedWaPendencias, setCopiedWaPendencias] = useState(false);
 
   // Ficha editavel
   const [editNome, setEditNome] = useState("");
@@ -283,6 +300,11 @@ export function ClientDossierDrawer({
       if (clRes.ok && clRes.data?.cliente) {
         setCliente(clRes.data.cliente);
         populateEditForm(clRes.data.cliente);
+        const benBase =
+          clRes.data.cliente.beneficios_avaliados?.[0] ??
+          clRes.data.cliente.beneficio_interesse ??
+          null;
+        setBeneficioAuditoria(mapClienteBeneficioToChecklist(benBase));
       } else {
         setCliente(null);
       }
@@ -700,14 +722,21 @@ export function ClientDossierDrawer({
     }
   }
 
-  async function handleAnalisarDocumentoIa(doc: DocumentoOperacionalDTO) {
-    if (analisandoDocId) return;
+  async function handleAnalisarDocumentoIa(
+    doc: DocumentoOperacionalDTO,
+    force = false
+  ) {
+    if (analisandoDocId || auditandoPasta) return;
     setAnalisandoDocId(doc.id);
     setAnaliseDocErro(null);
     try {
       const res = await fetchJsonSafe<
         AnaliseDocumentoResult & { error?: string }
-      >(`/api/documentos/${doc.id}/ia/analisar`, { method: "POST" });
+      >(`/api/documentos/${doc.id}/ia/analisar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force }),
+      });
       if (!res.ok || !res.data?.analise) {
         setAnaliseDocErro(
           res.data?.error ?? "Falha ao analisar este documento com IA."
@@ -715,8 +744,145 @@ export function ClientDossierDrawer({
         return;
       }
       setAnaliseDoc(res.data);
+      const analiseSalva = res.data.analise as unknown as Record<string, unknown>;
+      const analisadoEm = res.data.analisado_em;
+      setDocumentos((prev) =>
+        prev.map((d) =>
+          d.id === doc.id
+            ? {
+                ...d,
+                ia_analise_json: analiseSalva,
+                ia_analisado_em: analisadoEm,
+              }
+            : d
+        )
+      );
     } finally {
       setAnalisandoDocId(null);
+    }
+  }
+
+  async function handleAuditarPastaCompleta(forceReanalise = false) {
+    if (!clienteId || auditandoPasta || analisandoDocId) return;
+    const alvos = documentos.filter((d) => {
+      if (forceReanalise) return true;
+      if (!d.ia_analise_json) return true;
+      return !analiseDocumentoOutputSchema.safeParse(d.ia_analise_json).success;
+    });
+    if (alvos.length === 0) {
+      setDrawerFeedback({
+        tone: "success",
+        text: "Todos os arquivos desta pasta ja estao auditados.",
+      });
+      return;
+    }
+
+    setAuditandoPasta(true);
+    setAnaliseDocErro(null);
+    setDrawerFeedback(null);
+    setAuditProgresso({ atual: 0, total: alvos.length });
+
+    let falhas = 0;
+    try {
+      for (let i = 0; i < alvos.length; i++) {
+        const doc = alvos[i];
+        setAuditProgresso({ atual: i + 1, total: alvos.length });
+        const res = await fetchJsonSafe<
+          AnaliseDocumentoResult & { error?: string }
+        >(`/api/documentos/${doc.id}/ia/analisar`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ force: forceReanalise }),
+        });
+        if (res.ok && res.data?.analise) {
+          const analiseSalva = res.data.analise as unknown as Record<
+            string,
+            unknown
+          >;
+          const analisadoEm = res.data.analisado_em;
+          setDocumentos((prev) =>
+            prev.map((d) =>
+              d.id === doc.id
+                ? {
+                    ...d,
+                    ia_analise_json: analiseSalva,
+                    ia_analisado_em: analisadoEm,
+                  }
+                : d
+            )
+          );
+        } else {
+          falhas++;
+          setAnaliseDocErro(
+            res.data?.error ??
+              `Falha ao analisar ${doc.nome_original}.`
+          );
+        }
+      }
+
+      if (falhas === 0) {
+        setDrawerFeedback({
+          tone: "success",
+          text: `Auditoria concluida em ${alvos.length} arquivo(s). Confira o checklist e alertas abaixo.`,
+        });
+      }
+    } finally {
+      setAuditandoPasta(false);
+      setAuditProgresso(null);
+    }
+  }
+
+  async function handleBaixarPacoteZip() {
+    if (!clienteId || gerandoZip) return;
+    setGerandoZip(true);
+    setAnaliseDocErro(null);
+    try {
+      const response = await fetch(
+        `/api/clientes/${clienteId}/documentos/pacote-zip`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ beneficio: beneficioAuditoria }),
+        }
+      );
+      if (!response.ok) {
+        const errData = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        setAnaliseDocErro(
+          errData.error ?? "Falha ao gerar o pacote ZIP organizado."
+        );
+        return;
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const match = disposition.match(/filename="([^"]+)"/);
+      const filename = match?.[1] ?? "DOCUMENTOS_ORGANIZADOS.zip";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setDrawerFeedback({
+        tone: "success",
+        text: `Pacote ${filename} baixado com sucesso.`,
+      });
+    } finally {
+      setGerandoZip(false);
+    }
+  }
+
+  async function handleCopiarWaPendencias(texto: string) {
+    try {
+      await navigator.clipboard.writeText(texto);
+      setCopiedWaPendencias(true);
+      setTimeout(() => setCopiedWaPendencias(false), 1800);
+    } catch {
+      // Clipboard indisponivel
     }
   }
 
@@ -834,6 +1000,23 @@ export function ClientDossierDrawer({
       setSalvandoAnaliseChat(false);
     }
   }
+
+  const auditoriaPasta = cliente
+    ? auditarPastaPorBeneficio({
+        clienteNome: cliente.nome_completo,
+        beneficio: beneficioAuditoria,
+        documentos: documentos.map((d) => {
+          const parsed = d.ia_analise_json
+            ? analiseDocumentoOutputSchema.safeParse(d.ia_analise_json)
+            : null;
+          return {
+            id: d.id,
+            nome_original: d.nome_original,
+            analise: parsed?.success ? parsed.data : null,
+          };
+        }),
+      })
+    : null;
 
   return (
     <div
@@ -1303,6 +1486,145 @@ export function ClientDossierDrawer({
                 </div>
               </div>
 
+              {auditoriaPasta && documentos.length > 0 ? (
+                <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/35 p-4 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-[var(--text-primary)]">
+                        Auditoria e Pacote ZIP por Benefício
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Conferência automática na ordem do protocolo INSS (RG, assinatura a rogo, CadÚnico, laudos e titularidade).
+                      </p>
+                    </div>
+                    <Badge
+                      tone={
+                        auditoriaPasta.total_divergentes > 0
+                          ? "danger"
+                          : auditoriaPasta.obrigatorios_presentes ===
+                              auditoriaPasta.obrigatorios_total
+                            ? "success"
+                            : "warning"
+                      }
+                    >
+                      Obrigatórios: {auditoriaPasta.obrigatorios_presentes}/
+                      {auditoriaPasta.obrigatorios_total}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select
+                      value={beneficioAuditoria}
+                      onChange={(e) =>
+                        setBeneficioAuditoria(
+                          e.target.value as BeneficioChecklistKey
+                        )
+                      }
+                      className="min-w-[240px] flex-1 text-xs"
+                    >
+                      {BENEFICIO_CHECKLIST_KEYS.map((key) => (
+                        <option key={key} value={key}>
+                          {BENEFICIO_CHECKLISTS[key].titulo}
+                        </option>
+                      ))}
+                    </Select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={auditandoPasta || analisandoDocId !== null}
+                      onClick={() => void handleAuditarPastaCompleta(false)}
+                    >
+                      {auditandoPasta && auditProgresso
+                        ? `Auditando ${auditProgresso.atual}/${auditProgresso.total}...`
+                        : auditoriaPasta.total_pendentes_analise > 0
+                          ? `Auditar pasta (${auditoriaPasta.total_pendentes_analise} pendente${auditoriaPasta.total_pendentes_analise > 1 ? "s" : ""})`
+                          : "Pasta auditada ✓"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={gerandoZip || auditandoPasta}
+                      onClick={() => void handleBaixarPacoteZip()}
+                      title={`Baixar ${auditoriaPasta.zipFilename}`}
+                    >
+                      {gerandoZip ? "Gerando ZIP..." : "Baixar ZIP organizado"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        void handleCopiarWaPendencias(
+                          auditoriaPasta.mensagem_whatsapp_pendencias
+                        )
+                      }
+                    >
+                      {copiedWaPendencias
+                        ? "Copiado!"
+                        : "Copiar pendências p/ WhatsApp"}
+                    </Button>
+                  </div>
+
+                  {auditoriaPasta.alertas.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {auditoriaPasta.alertas.map((al, idx) => (
+                        <div
+                          key={idx}
+                          className={`rounded-lg border p-2.5 text-[11px] ${
+                            al.severidade === "critico"
+                              ? "border-red-500/40 bg-red-500/10 text-red-200"
+                              : al.severidade === "atencao"
+                                ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                                : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          <p className="font-semibold">{al.titulo}</p>
+                          <p className="mt-0.5 opacity-90">{al.detalhe}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-2.5">
+                    <summary className="cursor-pointer text-[11px] font-semibold text-[var(--text-primary)]">
+                      Ver checklist numerado ({auditoriaPasta.zipFilename})
+                    </summary>
+                    <ul className="mt-2 space-y-1 text-[11px]">
+                      {auditoriaPasta.slots.map((slot) => (
+                        <li
+                          key={slot.key}
+                          className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/50 pb-1 last:border-0"
+                        >
+                          <span className="text-[var(--text-secondary)]">
+                            <strong className="font-mono text-[var(--text-primary)]">
+                              {String(slot.ordem).padStart(2, "0")}.
+                            </strong>{" "}
+                            {slot.label}
+                            {!slot.obrigatorio ? (
+                              <span className="ml-1 text-[10px] text-[var(--text-muted)]">
+                                (Opcional)
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            {slot.status === "presente" ? (
+                              <Badge tone="success">
+                                OK ({slot.documentos.length})
+                              </Badge>
+                            ) : slot.status === "faltando" ? (
+                              <Badge tone="danger">Faltando</Badge>
+                            ) : (
+                              <Badge tone="neutral">Opcional</Badge>
+                            )}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </div>
+              ) : null}
+
               {analiseDocErro ? (
                 <Alert tone="error" className="text-xs">
                   {analiseDocErro}
@@ -1472,44 +1794,105 @@ export function ClientDossierDrawer({
                 </p>
               ) : (
                 <ul className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)]">
-                  {documentos.map((doc) => (
-                    <li
-                      key={doc.id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-semibold text-[var(--text-primary)]">
-                          📄 {doc.nome_original}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-muted)]">
-                          {formatFileSize(doc.tamanho_bytes)} · Enviado por{" "}
-                          {doc.enviado_por_nome} em{" "}
-                          {new Date(doc.criado_em).toLocaleDateString("pt-BR")}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          disabled={analisandoDocId !== null}
-                          onClick={() => void handleAnalisarDocumentoIa(doc)}
-                        >
-                          {analisandoDocId === doc.id
-                            ? "Analisando..."
-                            : "Analisar com IA"}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => handleOpenDocumento(doc)}
-                        >
-                          Visualizar
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
+                  {documentos.map((doc) => {
+                    const cachedParsed = doc.ia_analise_json
+                      ? analiseDocumentoOutputSchema.safeParse(
+                          doc.ia_analise_json
+                        )
+                      : null;
+                    const cached = cachedParsed?.success
+                      ? cachedParsed.data
+                      : null;
+                    return (
+                      <li
+                        key={doc.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="truncate font-semibold text-[var(--text-primary)]">
+                              📄 {doc.nome_original}
+                            </p>
+                            {cached ? (
+                              <>
+                                <Badge
+                                  tone={
+                                    cached.titularidade_status === "divergente"
+                                      ? "danger"
+                                      : cached.titularidade_status ===
+                                          "compativel"
+                                        ? "success"
+                                        : "warning"
+                                  }
+                                >
+                                  {cached.titularidade_status === "divergente"
+                                    ? "Titular divergente"
+                                    : cached.tipo_documento}
+                                </Badge>
+                              </>
+                            ) : null}
+                          </div>
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            {formatFileSize(doc.tamanho_bytes)} · Enviado por{" "}
+                            {doc.enviado_por_nome} em{" "}
+                            {new Date(doc.criado_em).toLocaleDateString("pt-BR")}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={
+                              analisandoDocId !== null || auditandoPasta
+                            }
+                            onClick={() =>
+                              void handleAnalisarDocumentoIa(
+                                doc,
+                                Boolean(cached)
+                              )
+                            }
+                          >
+                            {analisandoDocId === doc.id
+                              ? "Analisando..."
+                              : cached
+                                ? "Reanalisar"
+                                : "Analisar com IA"}
+                          </Button>
+                          {cached ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() =>
+                                setAnaliseDoc({
+                                  analise: cached,
+                                  documento: {
+                                    id: doc.id,
+                                    nome_original: doc.nome_original,
+                                    cliente_id: doc.cliente_id,
+                                  },
+                                  analisado_em:
+                                    doc.ia_analisado_em ?? doc.atualizado_em,
+                                  from_cache: true,
+                                })
+                              }
+                            >
+                              Ver análise
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => handleOpenDocumento(doc)}
+                          >
+                            Visualizar
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>

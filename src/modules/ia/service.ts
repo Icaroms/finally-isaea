@@ -1,14 +1,23 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { google } from "@ai-sdk/google";
 import { generateText, Output } from "ai";
+import { strToU8, zipSync } from "fflate";
 import { getAiEnv } from "@/infra/env";
-import { createStorageService } from "@/infra/storage";
+import { createStorageService, mimeTypeToExtension } from "@/infra/storage";
 import { listChatByCasoRpc } from "@/modules/chat/repository";
 import { findClienteAtivoById } from "@/modules/clientes/repository";
 import {
   findDocumentoById,
   listDocumentosOperacionaisRpc,
+  salvarAnaliseIaDocumentoRpc,
 } from "@/modules/documentos/repository";
+import {
+  auditarPastaPorBeneficio,
+  BENEFICIO_CHECKLISTS,
+  gerarRelatorioAuditoriaTexto,
+  type BeneficioChecklistKey,
+  type DocumentoParaAuditoria,
+} from "@/modules/ia/beneficios-checklist";
 import {
   normalizeCidCode,
   normalizeCidList,
@@ -364,26 +373,16 @@ export interface AnaliseDocumentoResult {
     cliente_id: string;
   };
   analisado_em: string;
+  from_cache?: boolean;
 }
 
 export async function analisarDocumentoCliente(
   supabase: SupabaseClient,
   documentoId: string,
-  meta: RequestMeta
+  meta: RequestMeta,
+  options: { force?: boolean } = {}
 ): Promise<AnaliseDocumentoResult> {
   const actor = await requireActiveColaborador(supabase, meta);
-
-  const rate = checkRateLimit(`ia_documento:${actor.id}`, 10, 60_000);
-  if (!rate.allowed) {
-    throw new AppServiceError(
-      429,
-      "RATE_LIMITED",
-      `Limite de analises de documentos por minuto atingido. Aguarde ${rate.retryAfterSeconds}s.`,
-      meta.requestId
-    );
-  }
-
-  const models = resolveAiModels(meta.requestId);
 
   const { data: doc, error: docError } = await findDocumentoById(
     supabase,
@@ -406,6 +405,37 @@ export async function analisarDocumentoCliente(
       meta.requestId
     );
   }
+
+  // Retorna cache estruturado do banco se ja analisado com o schema atual e force !== true
+  if (!options.force && doc.ia_analise_json) {
+    const cachedParsed = analiseDocumentoOutputSchema.safeParse(
+      doc.ia_analise_json
+    );
+    if (cachedParsed.success) {
+      return {
+        analise: cachedParsed.data,
+        documento: {
+          id: doc.id,
+          nome_original: doc.nome_original,
+          cliente_id: doc.cliente_id,
+        },
+        analisado_em: doc.ia_analisado_em ?? doc.atualizado_em,
+        from_cache: true,
+      };
+    }
+  }
+
+  const rate = checkRateLimit(`ia_documento:${actor.id}`, 12, 60_000);
+  if (!rate.allowed) {
+    throw new AppServiceError(
+      429,
+      "RATE_LIMITED",
+      `Limite de analises de documentos por minuto atingido. Aguarde ${rate.retryAfterSeconds}s.`,
+      meta.requestId
+    );
+  }
+
+  const models = resolveAiModels(meta.requestId);
 
   if (!ALLOWED_ANALYSIS_MIMES.has(doc.mime_type)) {
     throw new AppServiceError(
@@ -473,14 +503,17 @@ export async function analisarDocumentoCliente(
 
   const system = [
     "Voce e um analista documental e auditor de conformidade especializado em previdencia social brasileira (INSS).",
-    "Sua PRIMEIRA obrigacao e conferir se o documento anexado (laudo medico, exame, atestado, contrato, procuracao, documento de identidade, comprovante ou carta do INSS) realmente pertence ao titular da pasta informado.",
+    "Sua PRIMEIRA obrigacao e conferir se o documento anexado realmente pertence ao titular da pasta informado.",
     "Regras obrigatorias:",
     "1. Responda em portugues do Brasil com acentuacao correta.",
-    "2. Conferencia de titularidade (CRITICO): compare o nome do paciente/titular/outorgante escrito no documento com o titular da pasta. Se o documento estiver em nome de OUTRA pessoa, marque titularidade_status como 'divergente', informe o nome encontrado em titular_identificado e inclua um alerta claro em pendencias_identificadas.",
-    "3. Extraia codigos CID-10 exatamente como escritos (ex: M54.5, F32.2, I10). Se nao houver CID legivel, retorne null.",
-    "4. Nunca inclua numero de CPF completo, RG ou senhas no resumo tecnico.",
-    "5. Sinalize em pendencias_identificadas se faltar data, assinatura/CRM do medico, assinatura do cliente (em contratos/procuracoes), se o documento estiver ilegivel ou se nao descrever limitacao/incapacidade.",
-    "6. Nunca use a palavra 'dossie'.",
+    "2. Conferencia de titularidade (CRITICO): compare o nome do paciente/titular/outorgante escrito no documento com o titular da pasta. Se o documento estiver em nome de OUTRA pessoa, marque titularidade_status como 'divergente', informe o nome encontrado em titular_identificado e inclua alerta em pendencias_identificadas. Excecao: se for claramente um documento de membro do Grupo Familiar (ex: filho menor, conjuge) identificado no CadUnico/certidao, classifique categoria_checklist como 'grupo_familiar'.",
+    "3. Classifique categoria_checklist com precisao para o protocolo INSS (rg, cpf, comprovante_residencia, procuracao, contrato, ctps, certidao_civil, cadunico, grupo_familiar, documento_medico, gps, dut, cat, ppp, ltcat, autodeclaracao_rural, dap, carteira_inscricao_rural, documento_imovel_rural, documento_locatario, contribuicao_segurado_especial, ctc, cts, rais, extrato_analitico ou outro). Se um unico PDF contiver mais de um documento (ex: RG+CPF ou Contrato+Procuracao), liste os demais em categorias_adicionais.",
+    "4. Se for RG ou CIN, preencha rg_detalhes: identifique se e 'cin_novo' ou 'rg_antigo', data_expedicao, se possui_cpf_no_documento, e em cliente_assina verifique visualmente se ha assinatura ou se consta 'NAO ASSINA' / 'ANALFABETO' / 'IMPRESSAO DIGITAL' / traco ou campo em branco (nesse caso marque 'nao_assina').",
+    "5. Se for CadUnico, preencha cadunico_detalhes (data_ultima_atualizacao, qtd_pessoas_grupo_familiar, renda_per_capita_texto, endereco_resumido).",
+    "6. Se for Procuracao ou Contrato, preencha procuracao_contrato_detalhes (assinado, assinatura_a_rogo, possui_duas_testemunhas, datado).",
+    "7. Se for Comprovante de Residencia, preencha comprovante_residencia_detalhes (em_nome_do_titular, data_emissao, endereco_resumido).",
+    "8. Extraia codigos CID-10 exatamente como escritos (ex: M54.5, F32.2, I10). Nunca inclua numero de CPF completo, RG ou senhas no resumo tecnico.",
+    "9. Nunca use a palavra 'dossie'.",
   ].join("\n");
 
   try {
@@ -568,6 +601,13 @@ export async function analisarDocumentoCliente(
       pendencias_identificadas: pendenciasBase,
     };
 
+    // Persiste cache da analise no banco (best-effort para nao falhar se a migration ainda nao tiver rodado)
+    await salvarAnaliseIaDocumentoRpc(
+      supabase,
+      doc.id,
+      normalized as unknown as Record<string, unknown>
+    ).catch(() => {});
+
     await recordDomainAudit(supabase, {
       acao: "ia_analisar_documento_cliente",
       entidade: "anexos_documentos",
@@ -579,6 +619,7 @@ export async function analisarDocumentoCliente(
         mime_type: doc.mime_type,
         tamanho_bytes: doc.tamanho_bytes,
         tipo_documento: normalized.tipo_documento,
+        categoria_checklist: normalized.categoria_checklist,
         titularidade_status: normalized.titularidade_status,
         cid_principal: normalized.cid_principal,
         total_cids_secundarios: normalized.cids_secundarios.length,
@@ -598,6 +639,7 @@ export async function analisarDocumentoCliente(
         cliente_id: doc.cliente_id,
       },
       analisado_em: new Date().toISOString(),
+      from_cache: false,
     };
   } catch (error) {
     if (error instanceof AppServiceError) throw error;
@@ -618,4 +660,179 @@ export async function analisarDocumentoCliente(
     });
     throw classifyAiProviderError(error, "analisar este documento", meta.requestId);
   }
+}
+
+const MAX_ZIP_TOTAL_BYTES = 40 * 1024 * 1024; // 40 MB por pacote
+
+export interface PacoteZipResult {
+  filename: string;
+  bytes: Uint8Array;
+  arquivos_incluidos: number;
+  arquivos_excluidos_divergentes: number;
+}
+
+export async function gerarPacoteZipCliente(
+  supabase: SupabaseClient,
+  clienteId: string,
+  beneficio: BeneficioChecklistKey,
+  meta: RequestMeta
+): Promise<PacoteZipResult> {
+  const actor = await requireActiveColaborador(supabase, meta);
+
+  const rate = checkRateLimit(`ia_zip:${actor.id}`, 10, 60_000);
+  if (!rate.allowed) {
+    throw new AppServiceError(
+      429,
+      "RATE_LIMITED",
+      `Limite de geracao de pacotes atingido. Aguarde ${rate.retryAfterSeconds}s.`,
+      meta.requestId
+    );
+  }
+
+  const { data: cliente, error: clienteError } = await findClienteAtivoById(
+    supabase,
+    clienteId
+  );
+  if (clienteError || !cliente) {
+    throw new AppServiceError(
+      404,
+      "CLIENTE_NOT_FOUND",
+      "Cliente nao encontrado.",
+      meta.requestId
+    );
+  }
+
+  const { data: docs, error: docsError } = await listDocumentosOperacionaisRpc(
+    supabase,
+    cliente.id,
+    null,
+    undefined,
+    100,
+    0
+  );
+  if (docsError) {
+    throw new AppServiceError(
+      500,
+      "DOCUMENTOS_LIST_FAILED",
+      "Falha ao listar arquivos do cliente para montar o pacote.",
+      meta.requestId
+    );
+  }
+
+  if (docs.length === 0) {
+    throw new AppServiceError(
+      400,
+      "NO_DOCUMENTS",
+      "Nenhum arquivo anexado na pasta deste cliente.",
+      meta.requestId
+    );
+  }
+
+  const docsParaAuditoria: DocumentoParaAuditoria[] = docs.map((d) => {
+    const parsed = d.ia_analise_json
+      ? analiseDocumentoOutputSchema.safeParse(d.ia_analise_json)
+      : null;
+    return {
+      id: d.id,
+      nome_original: d.nome_original,
+      analise: parsed?.success ? parsed.data : null,
+    };
+  });
+
+  const auditoria = auditarPastaPorBeneficio({
+    clienteNome: cliente.nome_completo,
+    beneficio,
+    documentos: docsParaAuditoria,
+  });
+
+  const divergenteIds = new Set(auditoria.divergentes.map((d) => d.id));
+  const template = BENEFICIO_CHECKLISTS[beneficio];
+  const slotByKey = new Map(template.slots.map((s) => [s.key, s]));
+  const analiseById = new Map(docsParaAuditoria.map((d) => [d.id, d.analise]));
+
+  const incluidos = docs.filter((d) => !divergenteIds.has(d.id));
+  const totalBytes = incluidos.reduce((acc, d) => acc + Number(d.tamanho_bytes || 0), 0);
+  if (totalBytes > MAX_ZIP_TOTAL_BYTES) {
+    throw new AppServiceError(
+      413,
+      "ZIP_TOO_LARGE",
+      "Os arquivos deste cliente ultrapassam 40 MB no total para download em pacote unico.",
+      meta.requestId
+    );
+  }
+
+  const zipEntries: Record<string, Uint8Array> = {};
+  const relatorioTxt = gerarRelatorioAuditoriaTexto(
+    cliente.nome_completo,
+    auditoria
+  );
+  zipEntries["00_RELATORIO_AUDITORIA.txt"] = strToU8(relatorioTxt);
+
+  const slotCounters = new Map<string, number>();
+  let outrosCounter = 0;
+
+  for (const doc of incluidos) {
+    const storage = createStorageService(supabase, doc.provedor);
+    const signedUrl = await storage.createSignedReadUrl({
+      bucket: doc.bucket_nome,
+      key: doc.chave_arquivo,
+      expiresInSeconds: SIGNED_AI_READ_TTL_SECONDS,
+    });
+    const res = await fetch(signedUrl);
+    if (!res.ok) continue;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const ext = mimeTypeToExtension(doc.mime_type);
+
+    const analise = analiseById.get(doc.id);
+    const slot = analise ? slotByKey.get(analise.categoria_checklist) : undefined;
+
+    let entryName: string;
+    if (slot) {
+      const ord = String(slot.ordem).padStart(2, "0");
+      const count = (slotCounters.get(slot.key) ?? 0) + 1;
+      slotCounters.set(slot.key, count);
+      const suffix = count > 1 ? `_${count}` : "";
+      entryName = `${ord}_${slot.fileSlug}${suffix}.${ext}`;
+    } else {
+      outrosCounter += 1;
+      const safeOrig = doc.nome_original
+        .replace(/\.[^.]+$/, "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-zA-Z0-9_-]+/g, "_")
+        .slice(0, 40);
+      entryName = `99_OUTROS_${String(outrosCounter).padStart(2, "0")}_${safeOrig || "ARQUIVO"}.${ext}`;
+    }
+
+    zipEntries[entryName] = bytes;
+  }
+
+  // level 0 (store) porque PDF/JPG/PNG ja sao comprimidos -> muito mais rapido na Vercel
+  const zipBytes = zipSync(zipEntries, { level: 0 });
+
+  await recordDomainAudit(supabase, {
+    acao: "baixar_pacote_zip_documentos",
+    entidade: "clientes",
+    entidadeId: cliente.id,
+    clienteId: cliente.id,
+    sucesso: true,
+    detalhes: {
+      beneficio,
+      zip_filename: auditoria.zipFilename,
+      arquivos_incluidos: incluidos.length,
+      arquivos_excluidos_divergentes: divergenteIds.size,
+      obrigatorios_presentes: auditoria.obrigatorios_presentes,
+      obrigatorios_total: auditoria.obrigatorios_total,
+    },
+    enderecoIp: meta.enderecoIp,
+    userAgent: meta.userAgent,
+    requestId: meta.requestId,
+  });
+
+  return {
+    filename: auditoria.zipFilename,
+    bytes: zipBytes,
+    arquivos_incluidos: incluidos.length,
+    arquivos_excluidos_divergentes: divergenteIds.size,
+  };
 }
