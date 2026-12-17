@@ -37,7 +37,8 @@ $secretPatterns = @(
     @{ Name = 'SUPABASE_SERVICE_ROLE_KEY preenchida'; Pattern = 'SUPABASE_SERVICE_ROLE_KEY\s*=\s*["'']?[A-Za-z0-9._-]{12,}' },
     @{ Name = 'Supabase Secret Key'; Pattern = 'sb_secret_[A-Za-z0-9._-]{12,}' },
     @{ Name = 'CLIENT_VAULT_KEY preenchida'; Pattern = 'CLIENT_VAULT_KEY\s*=\s*["'']?[0-9a-fA-F]{32,}' },
-    @{ Name = 'SMTP_API_KEY preenchida'; Pattern = 'SMTP_API_KEY\s*=\s*["'']?[A-Za-z0-9._-]{12,}' }
+    @{ Name = 'SMTP_API_KEY preenchida'; Pattern = 'SMTP_API_KEY\s*=\s*["'']?[A-Za-z0-9._-]{12,}' },
+    @{ Name = 'AI_GATEWAY_API_KEY preenchida'; Pattern = 'AI_GATEWAY_API_KEY\s*=\s*["'']?[A-Za-z0-9._-]{12,}' }
 )
 
 $candidates = git -C $repoRoot ls-files
