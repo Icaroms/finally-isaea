@@ -57,9 +57,9 @@ function calculateAgeFromIso(dateIso: string | null | undefined): number | null 
   return age >= 0 && age <= 130 ? age : null;
 }
 
-function resolveAiModel(requestId: string) {
+function resolveAiModels(requestId: string) {
   const aiEnv = getAiEnv();
-  if (!aiEnv.configured || !aiEnv.modelId || !aiEnv.provider) {
+  if (!aiEnv.configured || aiEnv.modelIds.length === 0 || !aiEnv.provider) {
     const detail =
       aiEnv.reason === "MISSING_MODEL_ID"
         ? "Variavel AI_MODEL_ID nao encontrada neste ambiente (faca Redeploy apos adicionar)."
@@ -68,7 +68,93 @@ function resolveAiModel(requestId: string) {
           : "Credencial de IA ausente (defina GOOGLE_GENERATIVE_AI_API_KEY nas variaveis de ambiente).";
     throw new AppServiceError(503, "AI_UNCONFIGURED", detail, requestId);
   }
-  return aiEnv.provider === "google" ? google(aiEnv.modelId) : aiEnv.modelId;
+  return aiEnv.modelIds.map((id) => ({
+    id,
+    model: aiEnv.provider === "google" ? google(id) : id,
+  }));
+}
+
+function classifyAiProviderError(
+  error: unknown,
+  fallbackLabel: string,
+  requestId: string
+): AppServiceError {
+  const msg = error instanceof Error ? error.message : String(error);
+  const lower = msg.toLowerCase();
+
+  if (
+    lower.includes("high demand") ||
+    lower.includes("overloaded") ||
+    lower.includes("503") ||
+    lower.includes("unavailable")
+  ) {
+    return new AppServiceError(
+      503,
+      "AI_OVERLOADED",
+      "O servidor de IA do Google esta com alta demanda neste instante. Aguarde alguns segundos e clique novamente.",
+      requestId
+    );
+  }
+
+  if (
+    lower.includes("quota") ||
+    lower.includes("rate limit") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("429")
+  ) {
+    return new AppServiceError(
+      429,
+      "AI_QUOTA_EXCEEDED",
+      "Limite temporario de requisicoes da API de IA atingido. Aguarde 1 minuto e tente novamente.",
+      requestId
+    );
+  }
+
+  if (
+    lower.includes("api key") ||
+    lower.includes("unauthenticated") ||
+    lower.includes("permission") ||
+    lower.includes("401") ||
+    lower.includes("403")
+  ) {
+    return new AppServiceError(
+      502,
+      "AI_AUTH_ERROR",
+      "Chave GOOGLE_GENERATIVE_AI_API_KEY invalida ou sem permissao para este modelo.",
+      requestId
+    );
+  }
+
+  return new AppServiceError(
+    502,
+    "AI_EXECUTION_FAILED",
+    `Nao foi possivel ${fallbackLabel} agora. Tente novamente em instantes.`,
+    requestId
+  );
+}
+
+async function runWithModelFallback<T>(
+  models: Array<{ id: string; model: ReturnType<typeof google> | string }>,
+  runner: (model: ReturnType<typeof google> | string) => Promise<T>,
+  requestId: string,
+  label: string
+): Promise<T> {
+  let lastError: unknown;
+  for (let i = 0; i < models.length; i++) {
+    const candidate = models[i];
+    try {
+      return await runner(candidate.model);
+    } catch (error) {
+      lastError = error;
+      console.error(`[ia] tentativa falhou (${label}, modelo=${candidate.id})`, {
+        request_id: requestId,
+        attempt: i + 1,
+        total_models: models.length,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  throw lastError;
 }
 
 export interface ResumoHistoricoResult {
@@ -98,7 +184,7 @@ export async function resumirHistoricoCliente(
     );
   }
 
-  const model = resolveAiModel(meta.requestId);
+  const models = resolveAiModels(meta.requestId);
 
   const { data: cliente, error: clienteError } = await findClienteAtivoById(
     supabase,
@@ -207,15 +293,21 @@ export async function resumirHistoricoCliente(
   ].join("\n");
 
   try {
-    const result = await generateText({
-      model,
-      output: Output.object({
-        schema: resumoHistoricoOutputSchema,
-      }),
-      system,
-      prompt,
-      maxRetries: 1,
-    });
+    const result = await runWithModelFallback(
+      models,
+      (model) =>
+        generateText({
+          model,
+          output: Output.object({
+            schema: resumoHistoricoOutputSchema,
+          }),
+          system,
+          prompt,
+          maxRetries: 1,
+        }),
+      meta.requestId,
+      "resumo"
+    );
 
     await recordDomainAudit(supabase, {
       acao: "ia_resumir_historico_cliente",
@@ -246,10 +338,6 @@ export async function resumirHistoricoCliente(
     };
   } catch (error) {
     if (error instanceof AppServiceError) throw error;
-    console.error("[ia] falha ao resumir historico", {
-      request_id: meta.requestId,
-      message: error instanceof Error ? error.message : String(error),
-    });
     await tryRecordDomainAudit(supabase, {
       acao: "ia_resumir_historico_cliente",
       entidade: "clientes",
@@ -263,12 +351,7 @@ export async function resumirHistoricoCliente(
       userAgent: meta.userAgent,
       requestId: meta.requestId,
     });
-    throw new AppServiceError(
-      502,
-      "AI_EXECUTION_FAILED",
-      "Nao foi possivel gerar o resumo agora. Verifique GOOGLE_GENERATIVE_AI_API_KEY e AI_MODEL_ID nas variaveis de ambiente.",
-      meta.requestId
-    );
+    throw classifyAiProviderError(error, "gerar o resumo", meta.requestId);
   }
 }
 
@@ -299,7 +382,7 @@ export async function analisarDocumentoCliente(
     );
   }
 
-  const model = resolveAiModel(meta.requestId);
+  const models = resolveAiModels(meta.requestId);
 
   const { data: doc, error: docError } = await findDocumentoById(
     supabase,
@@ -395,30 +478,36 @@ export async function analisarDocumentoCliente(
   ].join("\n");
 
   try {
-    const result = await generateText({
-      model,
-      output: Output.object({
-        schema: analiseDocumentoOutputSchema,
-      }),
-      system,
-      messages: [
-        {
-          role: "user",
-          content: [
+    const result = await runWithModelFallback(
+      models,
+      (model) =>
+        generateText({
+          model,
+          output: Output.object({
+            schema: analiseDocumentoOutputSchema,
+          }),
+          system,
+          messages: [
             {
-              type: "text",
-              text: `Analise este documento anexado na pasta do cliente (nome do arquivo: ${doc.nome_original}). Extraia tipo, data, CIDs, resumo tecnico e pendencias.`,
-            },
-            {
-              type: "file",
-              data: fileBytes,
-              mediaType: doc.mime_type,
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: `Analise este documento anexado na pasta do cliente (nome do arquivo: ${doc.nome_original}). Extraia tipo, data, CIDs, resumo tecnico e pendencias.`,
+                },
+                {
+                  type: "file",
+                  data: fileBytes,
+                  mediaType: doc.mime_type,
+                },
+              ],
             },
           ],
-        },
-      ],
-      maxRetries: 1,
-    });
+          maxRetries: 1,
+        }),
+      meta.requestId,
+      "documento"
+    );
 
     const cidPrincipal = normalizeCidCode(result.output.cid_principal);
     const cidsSecundarios = normalizeCidList(
@@ -468,10 +557,6 @@ export async function analisarDocumentoCliente(
     };
   } catch (error) {
     if (error instanceof AppServiceError) throw error;
-    console.error("[ia] falha ao analisar documento", {
-      request_id: meta.requestId,
-      message: error instanceof Error ? error.message : String(error),
-    });
     await tryRecordDomainAudit(supabase, {
       acao: "ia_analisar_documento_cliente",
       entidade: "anexos_documentos",
@@ -487,11 +572,6 @@ export async function analisarDocumentoCliente(
       userAgent: meta.userAgent,
       requestId: meta.requestId,
     });
-    throw new AppServiceError(
-      502,
-      "AI_EXECUTION_FAILED",
-      "Nao foi possivel analisar este documento agora. Verifique GOOGLE_GENERATIVE_AI_API_KEY e AI_MODEL_ID nas variaveis de ambiente.",
-      meta.requestId
-    );
+    throw classifyAiProviderError(error, "analisar este documento", meta.requestId);
   }
 }

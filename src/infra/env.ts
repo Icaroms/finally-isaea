@@ -32,7 +32,7 @@ export interface StorageEnv {
 export interface AiEnv {
   configured: boolean;
   provider: "google" | "gateway" | null;
-  modelId: string | null;
+  modelIds: string[];
   reason?: "MISSING_MODEL_ID" | "INVALID_MODEL_ID" | "MISSING_AI_AUTH";
 }
 
@@ -91,31 +91,43 @@ export function getStorageEnv(): StorageEnv {
 }
 
 export function getAiEnv(): AiEnv {
-  const rawModel = process.env.AI_MODEL_ID?.trim() ?? "";
-  if (!rawModel) {
+  const rawModels = [
+    ...(process.env.AI_MODEL_ID ?? "").split(","),
+    ...(process.env.AI_FALLBACK_MODEL_ID ?? "").split(","),
+  ]
+    .map((m) => m.trim())
+    .filter(Boolean);
+
+  if (rawModels.length === 0) {
     return {
       configured: false,
       provider: null,
-      modelId: null,
+      modelIds: [],
       reason: "MISSING_MODEL_ID",
     };
   }
 
-  const parsedModel = aiModelIdSchema.safeParse(rawModel);
-  if (!parsedModel.success) {
-    return {
-      configured: false,
-      provider: null,
-      modelId: null,
-      reason: "INVALID_MODEL_ID",
-    };
+  const validModels: string[] = [];
+  for (const m of rawModels) {
+    const parsed = aiModelIdSchema.safeParse(m);
+    if (!parsed.success) {
+      return {
+        configured: false,
+        provider: null,
+        modelIds: [],
+        reason: "INVALID_MODEL_ID",
+      };
+    }
+    if (!validModels.includes(parsed.data)) {
+      validModels.push(parsed.data);
+    }
   }
 
   if (process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()) {
     return {
       configured: true,
       provider: "google",
-      modelId: parsedModel.data.replace(/^google\//i, ""),
+      modelIds: validModels.map((m) => m.replace(/^google\//i, "")),
     };
   }
 
@@ -129,7 +141,7 @@ export function getAiEnv(): AiEnv {
     return {
       configured: false,
       provider: null,
-      modelId: null,
+      modelIds: [],
       reason: "MISSING_AI_AUTH",
     };
   }
@@ -137,6 +149,6 @@ export function getAiEnv(): AiEnv {
   return {
     configured: true,
     provider: "gateway",
-    modelId: parsedModel.data,
+    modelIds: validModels,
   };
 }
