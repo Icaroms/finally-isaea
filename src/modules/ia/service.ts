@@ -59,12 +59,13 @@ function calculateAgeFromIso(dateIso: string | null | undefined): number | null 
 function requireAiConfigured(requestId: string): string {
   const aiEnv = getAiEnv();
   if (!aiEnv.configured || !aiEnv.modelId) {
-    throw new AppServiceError(
-      503,
-      "AI_UNCONFIGURED",
-      "Assistente de IA ainda nao configurado neste ambiente. Defina AI_MODEL_ID e as credenciais do Gateway nas variaveis de ambiente.",
-      requestId
-    );
+    const detail =
+      aiEnv.reason === "MISSING_MODEL_ID"
+        ? "Variavel AI_MODEL_ID nao encontrada neste ambiente (faca Redeploy apos adicionar)."
+        : aiEnv.reason === "INVALID_MODEL_ID"
+          ? "Formato invalido em AI_MODEL_ID (use o padrao provedor/modelo)."
+          : "Credenciais do Gateway de IA ausentes (defina AI_GATEWAY_API_KEY ou ative OIDC na Vercel).";
+    throw new AppServiceError(503, "AI_UNCONFIGURED", detail, requestId);
   }
   return aiEnv.modelId;
 }
@@ -244,6 +245,10 @@ export async function resumirHistoricoCliente(
     };
   } catch (error) {
     if (error instanceof AppServiceError) throw error;
+    console.error("[ia] falha ao resumir historico", {
+      request_id: meta.requestId,
+      message: error instanceof Error ? error.message : String(error),
+    });
     await tryRecordDomainAudit(supabase, {
       acao: "ia_resumir_historico_cliente",
       entidade: "clientes",
@@ -462,6 +467,10 @@ export async function analisarDocumentoCliente(
     };
   } catch (error) {
     if (error instanceof AppServiceError) throw error;
+    console.error("[ia] falha ao analisar documento", {
+      request_id: meta.requestId,
+      message: error instanceof Error ? error.message : String(error),
+    });
     await tryRecordDomainAudit(supabase, {
       acao: "ia_analisar_documento_cliente",
       entidade: "anexos_documentos",

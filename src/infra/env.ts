@@ -32,6 +32,7 @@ export interface StorageEnv {
 export interface AiEnv {
   configured: boolean;
   modelId: string | null;
+  reason?: "MISSING_MODEL_ID" | "INVALID_MODEL_ID" | "MISSING_GATEWAY_AUTH";
 }
 
 const aiModelIdSchema = z
@@ -90,16 +91,36 @@ export function getStorageEnv(): StorageEnv {
 
 export function getAiEnv(): AiEnv {
   const rawModel = process.env.AI_MODEL_ID?.trim() ?? "";
-  const parsedModel = aiModelIdSchema.safeParse(rawModel);
-  const hasAuth = Boolean(
-    process.env.AI_GATEWAY_API_KEY?.trim() ||
-      process.env.VERCEL_OIDC_TOKEN?.trim()
-  );
-
-  if (!parsedModel.success || !hasAuth) {
+  if (!rawModel) {
     return {
       configured: false,
       modelId: null,
+      reason: "MISSING_MODEL_ID",
+    };
+  }
+
+  const parsedModel = aiModelIdSchema.safeParse(rawModel);
+  if (!parsedModel.success) {
+    return {
+      configured: false,
+      modelId: null,
+      reason: "INVALID_MODEL_ID",
+    };
+  }
+
+  // Na Vercel (VERCEL=1), o SDK resolve o token OIDC dinamicamente por requisicao
+  // via contexto de request (@vercel/oidc), mesmo quando VERCEL_OIDC_TOKEN nao esta em process.env.
+  const hasAuth = Boolean(
+    process.env.AI_GATEWAY_API_KEY?.trim() ||
+      process.env.VERCEL_OIDC_TOKEN?.trim() ||
+      process.env.VERCEL === "1"
+  );
+
+  if (!hasAuth) {
+    return {
+      configured: false,
+      modelId: null,
+      reason: "MISSING_GATEWAY_AUTH",
     };
   }
 
