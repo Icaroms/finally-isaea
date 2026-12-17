@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PDFDocument } from "pdf-lib";
 import {
   maskCpfInText,
   maskPossibleSecrets,
@@ -12,6 +13,7 @@ import {
   resumoHistoricoOutputSchema,
 } from "@/modules/ia/schemas";
 import { auditarPastaPorBeneficio } from "@/modules/ia/beneficios-checklist";
+import { splitPdfBySegments } from "@/modules/ia/pdf-split";
 
 describe("IA LGPD sanitizer", () => {
   it("mascara CPF formatado e somente digitos em textos livres", () => {
@@ -180,5 +182,75 @@ describe("IA LGPD sanitizer", () => {
         modelStatus: "compativel",
       })
     ).toBe("nao_identificado");
+
+    // Documento de familiar/representante (mae/pai/acompanhante) e complemento legitimo, nao divergente
+    expect(
+      reconcileTitularidadeStatus({
+        clienteNome: "BRUNA CAETANO DE ALMEIDA",
+        titularIdentificado: "ANA CAETANO DE ALMEIDA",
+        modelStatus: "compativel",
+        categoriaChecklist: "rg",
+      })
+    ).toBe("familiar_ou_representante");
+  });
+
+  it("nao dispara alerta de RG antigo para CIN/RG novo com QR Code e separa PDF multipagina corretamente", async () => {
+    const auditoria = auditarPastaPorBeneficio({
+      clienteNome: "BRUNA CAETANO DE ALMEIDA",
+      beneficio: "bpc_87",
+      now: new Date("2026-12-17T12:00:00Z"),
+      documentos: [
+        {
+          id: "doc-cin",
+          nome_original: "DOC_BRUNA.pdf",
+          analise: analiseDocumentoOutputSchema.parse({
+            titular_identificado: "BRUNA CAETANO DE ALMEIDA",
+            titularidade_status: "compativel",
+            titularidade_justificativa: "Titular confirmado.",
+            categoria_checklist: "rg",
+            categorias_adicionais: ["documento_medico"],
+            segmentos_paginas: [
+              { categoria: "rg", pagina_inicio: 1, pagina_fim: 1 },
+              { categoria: "documento_medico", pagina_inicio: 2, pagina_fim: 3 },
+            ],
+            tipo_documento: "CIN",
+            data_documento: "10/03/2024",
+            cid_principal: "F84.0",
+            cids_secundarios: [],
+            resumo_tecnico: "CIN nova + laudo medico.",
+            pendencias_identificadas: [],
+            beneficio_sugerido: "BPC 87",
+            rg_detalhes: {
+              formato: "cin_novo",
+              data_expedicao: "10/03/2024",
+              cliente_assina: "assina",
+              possui_cpf_no_documento: true,
+              possui_qr_code_ou_mrz: true,
+            },
+          }),
+        },
+      ],
+    });
+
+    expect(auditoria.alertas.some((a) => /RG antigo/i.test(a.titulo))).toBe(false);
+
+    // Cria PDF sintetico de 3 paginas e valida separacao real via pdf-lib
+    const src = await PDFDocument.create();
+    src.addPage();
+    src.addPage();
+    src.addPage();
+    const srcBytes = new Uint8Array(await src.save());
+
+    const parts = await splitPdfBySegments(srcBytes, [
+      { categoria: "rg", pagina_inicio: 1, pagina_fim: 1 },
+      { categoria: "documento_medico", pagina_inicio: 2, pagina_fim: 3 },
+    ]);
+
+    expect(parts).not.toBeNull();
+    expect(parts).toHaveLength(2);
+    expect(parts?.[0]?.categoria).toBe("rg");
+    expect(parts?.[0]?.pages).toEqual([1]);
+    expect(parts?.[1]?.categoria).toBe("documento_medico");
+    expect(parts?.[1]?.pages).toEqual([2, 3]);
   });
 });

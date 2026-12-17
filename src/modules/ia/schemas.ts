@@ -73,9 +73,21 @@ export const analiseDocumentoOutputSchema = z.object({
       "Nome completo da pessoa/paciente/outorgante que aparece escrito dentro do documento (ou null se nao houver nome legivel)."
     ),
   titularidade_status: z
-    .enum(["compativel", "divergente", "nao_identificado"])
+    .enum([
+      "compativel",
+      "familiar_ou_representante",
+      "divergente",
+      "nao_identificado",
+    ])
     .describe(
-      "compativel se o documento pertence ao titular da pasta (tolerando pequenos erros de grafia ou abreviacao); divergente se pertence claramente a outra pessoa; nao_identificado se nao houver nome no documento."
+      "compativel se o documento pertence ao titular da pasta; familiar_ou_representante se pertence a pai, mae, conjuge, filho(a), acompanhante ou representante legal do titular (complemento legitimo); divergente se pertence claramente a um terceiro sem vinculo (especialmente laudos/exames de outra pessoa); nao_identificado se nao houver nome legivel."
+    ),
+  vinculo_identificado: z
+    .string()
+    .nullable()
+    .default(null)
+    .describe(
+      "Quando titularidade_status for familiar_ou_representante, informe o vinculo (ex: Mae, Pai, Representante Legal, Conjuge, Grupo Familiar). Caso contrario, null."
     ),
   titularidade_justificativa: z
     .string()
@@ -91,6 +103,20 @@ export const analiseDocumentoOutputSchema = z.object({
     .default([])
     .describe(
       "Se o mesmo PDF/imagem contiver mais de um tipo de documento (ex: RG com numero do CPF junto, ou contrato e procuracao juntos), liste as categorias adicionais aqui."
+    ),
+  segmentos_paginas: z
+    .array(
+      z.object({
+        categoria: documentoSlotKeySchema,
+        pagina_inicio: z.number().int().min(1),
+        pagina_fim: z.number().int().min(1),
+        descricao_curta: z.string().nullable().default(null),
+      })
+    )
+    .max(30)
+    .default([])
+    .describe(
+      "Para arquivos PDF (especialmente com varias paginas misturando documentos), mapeie o intervalo de paginas (1-based, inclusivo) de cada tipo de documento encontrado na ordem em que aparece (ex: RG pag 1-1, Comprovante pag 2-2, Laudo pag 3-5). Se uma pagina tiver documento de pai/mae/representante, use categoria 'grupo_familiar'."
     ),
   tipo_documento: z
     .string()
@@ -138,11 +164,12 @@ export const analiseDocumentoOutputSchema = z.object({
       data_expedicao: z.string().nullable(),
       cliente_assina: z.enum(["assina", "nao_assina", "indeterminado"]),
       possui_cpf_no_documento: z.boolean(),
+      possui_qr_code_ou_mrz: z.boolean().default(false),
     })
     .nullable()
     .default(null)
     .describe(
-      "Preencha apenas se o documento for RG ou CIN. Em cliente_assina, marque nao_assina se constar 'NAO ASSINA', 'ANALFABETO', 'IMPRESSAO DIGITAL' ou campo de assinatura vazio/traco."
+      "Preencha apenas se o documento for RG ou CIN. ATENCAO: marque 'cin_novo' se for a nova Carteira de Identidade Nacional (CIN, Decreto 10.977/2022 — diz 'CARTEIRA DE IDENTIDADE NACIONAL', usa CPF como numero unico, possui QR Code ou codigo MRZ 'IDBRA...' no rodape, ou versao digital Gov.br) OU RG estadual modelo novo (Decreto 9.278/2018, com QR Code no verso e expedido a partir de 2019). Marque 'rg_antigo' SOMENTE se for o RG classico tradicional antigo (papel verde tradicional SEM QR Code, SEM MRZ e SEM titulo 'Carteira de Identidade Nacional') OU expedido ha mais de 10 anos. Em cliente_assina, marque nao_assina se constar 'NAO ASSINA', 'ANALFABETO', 'IMPRESSAO DIGITAL' ou campo de assinatura vazio/traco."
     ),
   cadunico_detalhes: z
     .object({

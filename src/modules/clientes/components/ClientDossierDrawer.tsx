@@ -1532,13 +1532,17 @@ export function ClientDossierDrawer({
                       type="button"
                       size="sm"
                       disabled={auditandoPasta || analisandoDocId !== null}
-                      onClick={() => void handleAuditarPastaCompleta(false)}
+                      onClick={() =>
+                        void handleAuditarPastaCompleta(
+                          auditoriaPasta.total_pendentes_analise === 0
+                        )
+                      }
                     >
                       {auditandoPasta && auditProgresso
                         ? `Auditando ${auditProgresso.atual}/${auditProgresso.total}...`
                         : auditoriaPasta.total_pendentes_analise > 0
                           ? `Auditar pasta (${auditoriaPasta.total_pendentes_analise} pendente${auditoriaPasta.total_pendentes_analise > 1 ? "s" : ""})`
-                          : "Pasta auditada ✓"}
+                          : "Reauditar pasta"}
                     </Button>
                     <Button
                       type="button"
@@ -1649,6 +1653,14 @@ export function ClientDossierDrawer({
                         "divergente" ? (
                           <Badge tone="danger">Titular divergente</Badge>
                         ) : analiseDoc.analise.titularidade_status ===
+                          "familiar_ou_representante" ? (
+                          <Badge tone="brand">
+                            Familiar / Representante
+                            {analiseDoc.analise.vinculo_identificado
+                              ? ` (${analiseDoc.analise.vinculo_identificado})`
+                              : ""}
+                          </Badge>
+                        ) : analiseDoc.analise.titularidade_status ===
                           "compativel" ? (
                           <Badge tone="success">Titular confirmado</Badge>
                         ) : (
@@ -1726,6 +1738,27 @@ export function ClientDossierDrawer({
                       Nenhum código CID-10 legível encontrado neste arquivo.
                     </p>
                   )}
+
+                  {analiseDoc.analise.segmentos_paginas &&
+                  analiseDoc.analise.segmentos_paginas.length > 1 ? (
+                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-2.5 text-[11px]">
+                      <p className="font-semibold text-[var(--text-primary)]">
+                        Separação automática de páginas no ZIP (
+                        {analiseDoc.analise.segmentos_paginas.length} partes)
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {analiseDoc.analise.segmentos_paginas.map((seg, i) => (
+                          <Badge key={i} tone="neutral">
+                            {seg.categoria.toUpperCase()} (pág.{" "}
+                            {seg.pagina_inicio === seg.pagina_fim
+                              ? seg.pagina_inicio
+                              : `${seg.pagina_inicio}-${seg.pagina_fim}`}
+                            )
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div>
                     <p className="text-[11px] font-semibold text-[var(--text-primary)]">
@@ -1820,14 +1853,20 @@ export function ClientDossierDrawer({
                                     cached.titularidade_status === "divergente"
                                       ? "danger"
                                       : cached.titularidade_status ===
-                                          "compativel"
-                                        ? "success"
-                                        : "warning"
+                                          "familiar_ou_representante"
+                                        ? "brand"
+                                        : cached.titularidade_status ===
+                                            "compativel"
+                                          ? "success"
+                                          : "warning"
                                   }
                                 >
                                   {cached.titularidade_status === "divergente"
                                     ? "Titular divergente"
-                                    : cached.tipo_documento}
+                                    : cached.titularidade_status ===
+                                        "familiar_ou_representante"
+                                      ? `Complemento (${cached.vinculo_identificado || "Familiar/Rep."})`
+                                      : cached.tipo_documento}
                                 </Badge>
                               </>
                             ) : null}

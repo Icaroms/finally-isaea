@@ -283,7 +283,10 @@ export function auditarPastaPorBeneficio(params: {
       continue;
     }
 
-    if (a.titular_identificado) {
+    if (
+      a.titular_identificado &&
+      a.titularidade_status === "compativel"
+    ) {
       nomesEncontrados.add(
         a.titular_identificado
           .normalize("NFD")
@@ -294,13 +297,29 @@ export function auditarPastaPorBeneficio(params: {
       );
     }
 
-    // Mapeia slots cobertos por este documento
+    // Mapeia slots cobertos por este documento (categoria principal, adicionais e segmentos de paginas)
     const coveredSlots = new Set<DocumentoSlotKey>([a.categoria_checklist]);
     for (const extra of a.categorias_adicionais ?? []) {
       coveredSlots.add(extra);
     }
-    // Se RG ja traz numero do CPF impresso, conta tambem para o slot CPF
-    if (a.rg_detalhes?.possui_cpf_no_documento) {
+    for (const seg of a.segmentos_paginas ?? []) {
+      coveredSlots.add(seg.categoria);
+    }
+    // Se documento pertence a familiar/representante e veio marcado como rg/cpf/certidao,
+    // tambem conta como documento de Grupo Familiar (complemento legitimo)
+    if (
+      a.titularidade_status === "familiar_ou_representante" &&
+      (coveredSlots.has("rg") ||
+        coveredSlots.has("cpf") ||
+        coveredSlots.has("certidao_civil"))
+    ) {
+      coveredSlots.add("grupo_familiar");
+    }
+    // Se RG do proprio titular ja traz numero do CPF impresso, conta tambem para o slot CPF
+    if (
+      a.titularidade_status !== "familiar_ou_representante" &&
+      a.rg_detalhes?.possui_cpf_no_documento
+    ) {
       coveredSlots.add("cpf");
     }
 
@@ -315,7 +334,14 @@ export function auditarPastaPorBeneficio(params: {
     if (a.rg_detalhes) {
       const expDate = parseBrDate(a.rg_detalhes.data_expedicao);
       const anosRg = expDate ? daysBetween(expDate, now) / 365.25 : null;
-      if (a.rg_detalhes.formato === "rg_antigo" || (anosRg !== null && anosRg > 10)) {
+      const temRecursosNovos = Boolean(a.rg_detalhes.possui_qr_code_ou_mrz);
+      const isRgAntigoReal =
+        !temRecursosNovos &&
+        ((anosRg !== null && anosRg > 10) ||
+          (a.rg_detalhes.formato === "rg_antigo" &&
+            (anosRg === null || anosRg >= 6)));
+
+      if (isRgAntigoReal) {
         rgAntigoDetectado = true;
         alertas.push({
           severidade: "atencao",
@@ -323,10 +349,13 @@ export function auditarPastaPorBeneficio(params: {
           detalhe:
             anosRg !== null && anosRg > 10
               ? `Expedição em ${a.rg_detalhes.data_expedicao} (mais de 10 anos). Recomenda-se solicitar CIN/RG atualizado para evitar exigência no INSS.`
-              : "Documento em modelo antigo de RG. Verifique se a foto e dados estão legíveis ou oriente emissão da CIN.",
+              : "Documento em modelo antigo de RG (sem QR Code/CIN). Verifique se a foto e dados estão legíveis ou oriente emissão da CIN.",
         });
       }
-      if (a.rg_detalhes.cliente_assina === "nao_assina") {
+      if (
+        a.titularidade_status !== "familiar_ou_representante" &&
+        a.rg_detalhes.cliente_assina === "nao_assina"
+      ) {
         rgNaoAssina = true;
       }
     }
