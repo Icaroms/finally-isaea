@@ -71,19 +71,40 @@ function tokenizeNormalizedName(name: string | null | undefined): string[] {
 
 export type TitularidadeStatus =
   | "compativel"
+  | "familiar_ou_representante"
   | "divergente"
   | "nao_identificado";
 
 export function reconcileTitularidadeStatus(params: {
   clienteNome: string;
+  acompanhanteNome?: string | null;
   titularIdentificado: string | null | undefined;
   modelStatus: TitularidadeStatus;
+  categoriaChecklist?: string;
 }): TitularidadeStatus {
   const docTokens = tokenizeNormalizedName(params.titularIdentificado);
   if (docTokens.length === 0) {
     return params.modelStatus === "divergente"
       ? "divergente"
-      : "nao_identificado";
+      : params.modelStatus === "familiar_ou_representante"
+        ? "familiar_ou_representante"
+        : "nao_identificado";
+  }
+
+  // Se o modelo identificou vinculo de representante/familiar (pai, mae, conjuge, responsavel),
+  // preserva como complemento legitimo — exceto se for laudo medico sem qualquer vinculo obvio.
+  if (params.modelStatus === "familiar_ou_representante") {
+    return "familiar_ou_representante";
+  }
+
+  // Se o nome no documento coincide com o acompanhante/representante cadastrado na ficha do cliente
+  const acompTokens = tokenizeNormalizedName(params.acompanhanteNome);
+  if (acompTokens.length >= 2) {
+    const acompSet = new Set(acompTokens);
+    const acompMatches = docTokens.filter((t) => acompSet.has(t));
+    if (acompMatches.length >= 2) {
+      return "familiar_ou_representante";
+    }
   }
 
   const clientTokens = tokenizeNormalizedName(params.clienteNome);
@@ -94,8 +115,27 @@ export function reconcileTitularidadeStatus(params: {
   const clientSet = new Set(clientTokens);
   const matchingTokens = docTokens.filter((t) => clientSet.has(t));
 
+  // Sobrenomes do cliente (exclui primeiro nome) para detectar parentesco em docs pessoais/grupo familiar
+  const clientSurnames = new Set(clientTokens.slice(1));
+  const surnameMatches = docTokens.slice(1).filter((t) => clientSurnames.has(t));
+  const isDocPessoalOuFamiliar =
+    params.categoriaChecklist === "grupo_familiar" ||
+    params.categoriaChecklist === "rg" ||
+    params.categoriaChecklist === "cpf" ||
+    params.categoriaChecklist === "certidao_civil" ||
+    params.categoriaChecklist === "comprovante_residencia";
+
+  if (
+    isDocPessoalOuFamiliar &&
+    docTokens.length >= 2 &&
+    docTokens[0] !== clientTokens[0] &&
+    surnameMatches.length >= 1
+  ) {
+    return "familiar_ou_representante";
+  }
+
   // Se o documento traz um nome completo (>= 2 palavras) e NENHUMA palavra
-  // coincide com o nome do titular da pasta, forca divergencia deterministicamente.
+  // coincide com o nome do titular da pasta nem do acompanhante, forca divergencia.
   if (docTokens.length >= 2 && matchingTokens.length === 0) {
     return "divergente";
   }

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { google } from "@ai-sdk/google";
 import { generateText, Output } from "ai";
-import { strToU8, zipSync } from "fflate";
+import { zipSync } from "fflate";
 import { getAiEnv } from "@/infra/env";
 import { createStorageService, mimeTypeToExtension } from "@/infra/storage";
 import { listChatByCasoRpc } from "@/modules/chat/repository";
@@ -14,10 +14,10 @@ import {
 import {
   auditarPastaPorBeneficio,
   BENEFICIO_CHECKLISTS,
-  gerarRelatorioAuditoriaTexto,
   type BeneficioChecklistKey,
   type DocumentoParaAuditoria,
 } from "@/modules/ia/beneficios-checklist";
+import { splitPdfBySegments } from "@/modules/ia/pdf-split";
 import {
   normalizeCidCode,
   normalizeCidList,
@@ -501,19 +501,28 @@ export async function analisarDocumentoCliente(
     ? cliente.data_nascimento.split("-").reverse().join("/")
     : "Nao informada";
 
+  const acompanhanteInfo = cliente.nome_acompanhante
+    ? `${cliente.nome_acompanhante}${cliente.vinculo_acompanhante ? ` (${cliente.vinculo_acompanhante})` : ""}`
+    : "Nao cadastrado";
+
   const system = [
     "Voce e um analista documental e auditor de conformidade especializado em previdencia social brasileira (INSS).",
-    "Sua PRIMEIRA obrigacao e conferir se o documento anexado realmente pertence ao titular da pasta informado.",
+    "Sua PRIMEIRA obrigacao e conferir se o documento anexado pertence ao titular da pasta, a um familiar/representante legal legitimo, ou a um terceiro sem vinculo.",
     "Regras obrigatorias:",
     "1. Responda em portugues do Brasil com acentuacao correta.",
-    "2. Conferencia de titularidade (CRITICO): compare o nome do paciente/titular/outorgante escrito no documento com o titular da pasta. Se o documento estiver em nome de OUTRA pessoa, marque titularidade_status como 'divergente', informe o nome encontrado em titular_identificado e inclua alerta em pendencias_identificadas. Excecao: se for claramente um documento de membro do Grupo Familiar (ex: filho menor, conjuge) identificado no CadUnico/certidao, classifique categoria_checklist como 'grupo_familiar'.",
-    "3. Classifique categoria_checklist com precisao para o protocolo INSS (rg, cpf, comprovante_residencia, procuracao, contrato, ctps, certidao_civil, cadunico, grupo_familiar, documento_medico, gps, dut, cat, ppp, ltcat, autodeclaracao_rural, dap, carteira_inscricao_rural, documento_imovel_rural, documento_locatario, contribuicao_segurado_especial, ctc, cts, rais, extrato_analitico ou outro). Se um unico PDF contiver mais de um documento (ex: RG+CPF ou Contrato+Procuracao), liste os demais em categorias_adicionais.",
-    "4. Se for RG ou CIN, preencha rg_detalhes: identifique se e 'cin_novo' ou 'rg_antigo', data_expedicao, se possui_cpf_no_documento, e em cliente_assina verifique visualmente se ha assinatura ou se consta 'NAO ASSINA' / 'ANALFABETO' / 'IMPRESSAO DIGITAL' / traco ou campo em branco (nesse caso marque 'nao_assina').",
-    "5. Se for CadUnico, preencha cadunico_detalhes (data_ultima_atualizacao, qtd_pessoas_grupo_familiar, renda_per_capita_texto, endereco_resumido).",
-    "6. Se for Procuracao ou Contrato, preencha procuracao_contrato_detalhes (assinado, assinatura_a_rogo, possui_duas_testemunhas, datado).",
-    "7. Se for Comprovante de Residencia, preencha comprovante_residencia_detalhes (em_nome_do_titular, data_emissao, endereco_resumido).",
-    "8. Extraia codigos CID-10 exatamente como escritos (ex: M54.5, F32.2, I10). Nunca inclua numero de CPF completo, RG ou senhas no resumo tecnico.",
-    "9. Nunca use a palavra 'dossie'.",
+    "2. Conferencia de titularidade (CRITICO):",
+    "   - 'compativel': documento do proprio titular da pasta.",
+    "   - 'familiar_ou_representante': documento de pai, mae, filho(a), conjuge, acompanhante ou representante legal do titular (ex: consta na filiacao do RG/certidao, tem sobrenome familiar em comum em documento pessoal/grupo familiar, ou consta como representante/responsavel). NUNCA marque como 'divergente' quando for documento de pai, mae, conjuge ou representante legal; informe o vinculo em vinculo_identificado.",
+    "   - 'divergente': documento claramente de OUTRA pessoa sem vinculo familiar/representacao (especialmente laudos medicos, exames ou receitas de outro paciente).",
+    "3. SEPARACAO DE PAGINAS EM PDF (OBRIGATORIO PARA PDFs): sempre que o arquivo for um PDF com 2 ou mais paginas (especialmente quando mistura RG, comprovante, procuracao, CadUnico, documentos de familiar e laudos no mesmo PDF), preencha 'segmentos_paginas' com o numero exato da pagina inicial e final (1-based) de CADA documento encontrado na ordem em que aparece.",
+    "4. RG NOVO (CIN) vs RG ANTIGO (MUITO CUIDADO PARA NAO ERRAR):",
+    "   - Marque formato='cin_novo' e possui_qr_code_ou_mrz=true se for a nova Carteira de Identidade Nacional (CIN, Decreto 10.977/2022 — titulo 'CARTEIRA DE IDENTIDADE NACIONAL', numero unico CPF, QR Code, codigo MRZ 'IDBRA...' no rodape, ou CIN digital Gov.br) OU o RG modelo novo estadual (Decreto 9.278/2018, layout menor moderno com QR Code no verso, expedido a partir de 2019).",
+    "   - Marque formato='rg_antigo' SOMENTE se for o RG tradicional antigo (papel verde classico antigo, SEM QR Code, SEM MRZ, SEM titulo 'Carteira de Identidade Nacional') OU expedido ha mais de 10 anos.",
+    "   - Em cliente_assina, verifique visualmente se ha assinatura do titular ou se consta 'NAO ASSINA' / 'ANALFABETO' / 'IMPRESSAO DIGITAL' / traco ou campo vazio (marque 'nao_assina').",
+    "5. Classifique categoria_checklist com precisao para o protocolo INSS (rg, cpf, comprovante_residencia, procuracao, contrato, ctps, certidao_civil, cadunico, grupo_familiar, documento_medico, gps, dut, cat, ppp, ltcat, autodeclaracao_rural, dap, carteira_inscricao_rural, documento_imovel_rural, documento_locatario, contribuicao_segurado_especial, ctc, cts, rais, extrato_analitico ou outro).",
+    "6. Preencha cadunico_detalhes, procuracao_contrato_detalhes e comprovante_residencia_detalhes sempre que encontrar esses documentos no arquivo.",
+    "7. Extraia codigos CID-10 exatamente como escritos (ex: M54.5, F32.2, I10). Nunca inclua numero de CPF completo, RG ou senhas no resumo tecnico.",
+    "8. Nunca use a palavra 'dossie'.",
   ].join("\n");
 
   try {
@@ -536,9 +545,10 @@ export async function analisarDocumentoCliente(
                     `Titular da pasta (cliente esperado): ${cliente.nome_completo}`,
                     `Data de nascimento do cliente: ${nascFormatada}`,
                     `CPF mascarado do cliente (para conferencia parcial): ${cliente.cpf_mascarado}`,
+                    `Acompanhante / Representante cadastrado: ${acompanhanteInfo}`,
                     `Nome do arquivo anexado: ${doc.nome_original}`,
                     "",
-                    "Verifique primeiro se o documento pertence de fato ao titular da pasta acima. Em seguida, extraia tipo, data, CIDs, resumo tecnico e pendencias.",
+                    "Verifique primeiro a titularidade (proprio titular, familiar/representante ou terceiro divergente). Se for um PDF com mais de uma pagina contendo documentos diferentes, mapeie todas as paginas em segmentos_paginas.",
                   ].join("\n"),
                 },
                 {
@@ -567,8 +577,10 @@ export async function analisarDocumentoCliente(
 
     const titularidadeStatus = reconcileTitularidadeStatus({
       clienteNome: cliente.nome_completo,
+      acompanhanteNome: cliente.nome_acompanhante,
       titularIdentificado,
       modelStatus: result.output.titularidade_status,
+      categoriaChecklist: result.output.categoria_checklist,
     });
 
     const pendenciasBase = (result.output.pendencias_identificadas ?? [])
@@ -762,14 +774,37 @@ export async function gerarPacoteZipCliente(
   }
 
   const zipEntries: Record<string, Uint8Array> = {};
-  const relatorioTxt = gerarRelatorioAuditoriaTexto(
-    cliente.nome_completo,
-    auditoria
-  );
-  zipEntries["00_RELATORIO_AUDITORIA.txt"] = strToU8(relatorioTxt);
-
   const slotCounters = new Map<string, number>();
   let outrosCounter = 0;
+
+  function addEntryForCategory(
+    categoria: string | null,
+    fileBytes: Uint8Array,
+    ext: string,
+    origName: string
+  ) {
+    const slot = categoria
+      ? slotByKey.get(categoria as Parameters<typeof slotByKey.get>[0])
+      : undefined;
+    let entryName: string;
+    if (slot) {
+      const ord = String(slot.ordem).padStart(2, "0");
+      const count = (slotCounters.get(slot.key) ?? 0) + 1;
+      slotCounters.set(slot.key, count);
+      const suffix = count > 1 ? `_${count}` : "";
+      entryName = `${ord}_${slot.fileSlug}${suffix}.${ext}`;
+    } else {
+      outrosCounter += 1;
+      const safeOrig = origName
+        .replace(/\.[^.]+$/, "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-zA-Z0-9_-]+/g, "_")
+        .slice(0, 40);
+      entryName = `99_OUTROS_${String(outrosCounter).padStart(2, "0")}_${safeOrig || "ARQUIVO"}.${ext}`;
+    }
+    zipEntries[entryName] = fileBytes;
+  }
 
   for (const doc of incluidos) {
     const storage = createStorageService(supabase, doc.provedor);
@@ -782,29 +817,41 @@ export async function gerarPacoteZipCliente(
     if (!res.ok) continue;
     const bytes = new Uint8Array(await res.arrayBuffer());
     const ext = mimeTypeToExtension(doc.mime_type);
-
     const analise = analiseById.get(doc.id);
-    const slot = analise ? slotByKey.get(analise.categoria_checklist) : undefined;
 
-    let entryName: string;
-    if (slot) {
-      const ord = String(slot.ordem).padStart(2, "0");
-      const count = (slotCounters.get(slot.key) ?? 0) + 1;
-      slotCounters.set(slot.key, count);
-      const suffix = count > 1 ? `_${count}` : "";
-      entryName = `${ord}_${slot.fileSlug}${suffix}.${ext}`;
-    } else {
-      outrosCounter += 1;
-      const safeOrig = doc.nome_original
-        .replace(/\.[^.]+$/, "")
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^a-zA-Z0-9_-]+/g, "_")
-        .slice(0, 40);
-      entryName = `99_OUTROS_${String(outrosCounter).padStart(2, "0")}_${safeOrig || "ARQUIVO"}.${ext}`;
+    // Se for PDF multipagina com segmentos mapeados, separa em PDFs individuais numerados
+    if (
+      doc.mime_type === "application/pdf" &&
+      analise?.segmentos_paginas &&
+      analise.segmentos_paginas.length > 0
+    ) {
+      const splitParts = await splitPdfBySegments(
+        bytes,
+        analise.segmentos_paginas
+      );
+      if (splitParts && splitParts.length > 1) {
+        for (const part of splitParts) {
+          addEntryForCategory(
+            part.categoria,
+            part.bytes,
+            "pdf",
+            `${doc.nome_original}_${part.categoria}`
+          );
+        }
+        continue;
+      }
     }
 
-    zipEntries[entryName] = bytes;
+    // Caso contrario, inclui o arquivo inteiro no slot principal (ou grupo_familiar se for familiar/representante)
+    const effectiveCategory =
+      analise?.titularidade_status === "familiar_ou_representante" &&
+      (analise.categoria_checklist === "rg" ||
+        analise.categoria_checklist === "cpf" ||
+        analise.categoria_checklist === "certidao_civil")
+        ? "grupo_familiar"
+        : (analise?.categoria_checklist ?? null);
+
+    addEntryForCategory(effectiveCategory, bytes, ext, doc.nome_original);
   }
 
   // level 0 (store) porque PDF/JPG/PNG ja sao comprimidos -> muito mais rapido na Vercel
