@@ -49,6 +49,10 @@ import type { IndicadorDTO } from "@/modules/indicadores/repository";
 import type { ChatItemDTO } from "@/modules/chat/repository";
 import type { DocumentoOperacionalDTO } from "@/modules/documentos/repository";
 import type { ClienteAtendimentoHistoricoDTO } from "@/app/api/clientes/[id]/atendimentos/route";
+import type {
+  AnaliseDocumentoResult,
+  ResumoHistoricoResult,
+} from "@/modules/ia/service";
 
 async function computeFileSha256Hex(file: File): Promise<string> {
   const buf = await file.arrayBuffer();
@@ -141,6 +145,19 @@ export function ClientDossierDrawer({
     tone: "success" | "error";
     text: string;
   } | null>(null);
+
+  // Assistente de IA (Resumo de Historico + Analise de Laudos/Arquivos)
+  const [resumoIaLoading, setResumoIaLoading] = useState(false);
+  const [resumoIa, setResumoIa] = useState<ResumoHistoricoResult | null>(null);
+  const [resumoIaErro, setResumoIaErro] = useState<string | null>(null);
+  const [copiedWaMsg, setCopiedWaMsg] = useState(false);
+  const [analisandoDocId, setAnalisandoDocId] = useState<string | null>(null);
+  const [analiseDoc, setAnaliseDoc] = useState<AnaliseDocumentoResult | null>(
+    null
+  );
+  const [analiseDocErro, setAnaliseDocErro] = useState<string | null>(null);
+  const [aplicandoCids, setAplicandoCids] = useState(false);
+  const [salvandoAnaliseChat, setSalvandoAnaliseChat] = useState(false);
 
   // Ficha editavel
   const [editNome, setEditNome] = useState("");
@@ -257,6 +274,11 @@ export function ClientDossierDrawer({
       setSensivelData(null);
       setSensivelMfaRequired(false);
       setNovaSenhaGov("");
+      setResumoIa(null);
+      setResumoIaErro(null);
+      setAnaliseDoc(null);
+      setAnaliseDocErro(null);
+      setAnalisandoDocId(null);
       setLoadingCliente(false);
       if (clRes.ok && clRes.data?.cliente) {
         setCliente(clRes.data.cliente);
@@ -645,18 +667,186 @@ export function ClientDossierDrawer({
     }
   }
 
+  async function handleGerarResumoIa() {
+    if (!clienteId || resumoIaLoading) return;
+    setResumoIaLoading(true);
+    setResumoIaErro(null);
+    try {
+      const res = await fetchJsonSafe<ResumoHistoricoResult & { error?: string }>(
+        `/api/clientes/${clienteId}/ia/resumo`,
+        { method: "POST" }
+      );
+      if (!res.ok || !res.data?.resumo) {
+        setResumoIaErro(
+          res.data?.error ?? "Falha ao gerar resumo com IA."
+        );
+        return;
+      }
+      setResumoIa(res.data);
+    } finally {
+      setResumoIaLoading(false);
+    }
+  }
+
+  async function handleCopiarWaResumo() {
+    const msg = resumoIa?.resumo.mensagem_whatsapp_sugerida;
+    if (!msg) return;
+    try {
+      await navigator.clipboard.writeText(msg);
+      setCopiedWaMsg(true);
+      setTimeout(() => setCopiedWaMsg(false), 1800);
+    } catch {
+      // Clipboard indisponivel
+    }
+  }
+
+  async function handleAnalisarDocumentoIa(doc: DocumentoOperacionalDTO) {
+    if (analisandoDocId) return;
+    setAnalisandoDocId(doc.id);
+    setAnaliseDocErro(null);
+    try {
+      const res = await fetchJsonSafe<
+        AnaliseDocumentoResult & { error?: string }
+      >(`/api/documentos/${doc.id}/ia/analisar`, { method: "POST" });
+      if (!res.ok || !res.data?.analise) {
+        setAnaliseDocErro(
+          res.data?.error ?? "Falha ao analisar este documento com IA."
+        );
+        return;
+      }
+      setAnaliseDoc(res.data);
+    } finally {
+      setAnalisandoDocId(null);
+    }
+  }
+
+  async function handleAplicarCidsNaFicha() {
+    if (!clienteId || !analiseDoc || aplicandoCids) return;
+    const extraPrincipal = analiseDoc.analise.cid_principal;
+    const extraSecundarios = analiseDoc.analise.cids_secundarios ?? [];
+    if (!extraPrincipal && extraSecundarios.length === 0) return;
+
+    const nextPrincipal =
+      (cliente?.cid_principal?.trim() || extraPrincipal || "").trim() || null;
+
+    const mergedSec = new Set<string>(
+      (cliente?.cids_secundarios ?? []).map((c) => c.trim().toUpperCase())
+    );
+    if (
+      extraPrincipal &&
+      nextPrincipal &&
+      extraPrincipal.toUpperCase() !== nextPrincipal.toUpperCase()
+    ) {
+      mergedSec.add(extraPrincipal.toUpperCase());
+    }
+    for (const c of extraSecundarios) {
+      const up = c.trim().toUpperCase();
+      if (up && up !== nextPrincipal?.toUpperCase()) {
+        mergedSec.add(up);
+      }
+    }
+
+    const cidsSecArray = Array.from(mergedSec);
+    setAplicandoCids(true);
+    setDrawerFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{
+        cliente?: CarteiraClienteDTO;
+        error?: string;
+      }>(`/api/clientes/${clienteId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cid_principal: nextPrincipal,
+          cids_secundarios: cidsSecArray,
+        }),
+      });
+      if (!res.ok) {
+        setDrawerFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Falha ao aplicar CIDs na ficha.",
+        });
+        return;
+      }
+      if (res.data?.cliente) {
+        setCliente((prev) =>
+          prev ? { ...prev, ...res.data?.cliente } : prev
+        );
+      }
+      setEditCidPrincipal(nextPrincipal ?? "");
+      setEditCidsSecRaw(cidsSecArray.join(", "));
+      setDrawerFeedback({
+        tone: "success",
+        text: "CIDs extraidos do documento aplicados na ficha do cliente.",
+      });
+      onUpdated?.();
+    } finally {
+      setAplicandoCids(false);
+    }
+  }
+
+  async function handleSalvarAnaliseComoAtualizacao() {
+    if (!clienteId || !analiseDoc || salvandoAnaliseChat) return;
+    const { analise, documento } = analiseDoc;
+    const linhas = [
+      `**Análise de documento (${analise.tipo_documento})** — ${documento.nome_original}`,
+      analise.data_documento ? `- Data do documento: ${analise.data_documento}` : null,
+      analise.cid_principal
+        ? `- CID principal: ${analise.cid_principal}${analise.cids_secundarios.length > 0 ? ` | Secundários: ${analise.cids_secundarios.join(", ")}` : ""}`
+        : null,
+      analise.beneficio_sugerido
+        ? `- Benefício compatível (sugestão): ${analise.beneficio_sugerido}`
+        : null,
+      `- Resumo técnico: ${analise.resumo_tecnico}`,
+      analise.pendencias_identificadas.length > 0
+        ? `- Pendências: ${analise.pendencias_identificadas.join("; ")}`
+        : null,
+    ].filter(Boolean);
+
+    setSalvandoAnaliseChat(true);
+    setDrawerFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{ error?: string }>(
+        `/api/clientes/${clienteId}/chat`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mensagem: linhas.join("\n"),
+            tag_atendimento: "atendimento",
+          }),
+        }
+      );
+      if (!res.ok) {
+        setDrawerFeedback({
+          tone: "error",
+          text: res.data?.error ?? "Falha ao salvar resumo nas atualizações.",
+        });
+        return;
+      }
+      await loadMensagens(clienteId);
+      setDrawerFeedback({
+        tone: "success",
+        text: "Resumo técnico salvo nas Atualizações do cliente.",
+      });
+      onUpdated?.();
+    } finally {
+      setSalvandoAnaliseChat(false);
+    }
+  }
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={
-        cliente ? `Dossie de ${cliente.nome_completo}` : "Dossie do cliente"
+        cliente ? `Registros de ${cliente.nome_completo}` : "Registros do cliente"
       }
       className="fixed inset-0 z-50 flex justify-end bg-slate-950/55"
     >
       <button
         type="button"
-        aria-label="Fechar dossie"
+        aria-label="Fechar registros"
         onClick={onClose}
         className="flex-1"
       />
@@ -796,6 +986,130 @@ export function ClientDossierDrawer({
 
           {drawerTab === "mensagens" ? (
             <div className="space-y-5">
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/30 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      Resumo inteligente do histórico
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Consolida atualizações, visitas e arquivos sem enviar CPF ou senha Gov.br.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={resumoIaLoading}
+                    onClick={() => void handleGerarResumoIa()}
+                  >
+                    {resumoIaLoading
+                      ? "Resumindo..."
+                      : resumoIa
+                        ? "Atualizar resumo IA"
+                        : "Resumir histórico com IA"}
+                  </Button>
+                </div>
+
+                {resumoIaErro ? (
+                  <Alert tone="error" className="mt-3 text-xs">
+                    {resumoIaErro}
+                  </Alert>
+                ) : null}
+
+                {resumoIa ? (
+                  <div className="mt-3 space-y-3 border-t border-[var(--border-subtle)] pt-3 text-xs">
+                    <div>
+                      <p className="font-semibold text-[var(--text-primary)]">
+                        Visão geral
+                      </p>
+                      <p className="mt-0.5 text-[var(--text-secondary)]">
+                        {resumoIa.resumo.visao_geral}
+                      </p>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-2.5">
+                        <p className="text-[11px] font-semibold text-emerald-400">
+                          Já realizado
+                        </p>
+                        {resumoIa.resumo.pontos_concluidos.length > 0 ? (
+                          <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] text-[var(--text-secondary)]">
+                            {resumoIa.resumo.pontos_concluidos.map((item, idx) => (
+                              <li key={idx}>{item}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                            Sem marcos concluídos registrados.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-2.5">
+                        <p className="text-[11px] font-semibold text-amber-400">
+                          Pendências
+                        </p>
+                        {resumoIa.resumo.pendencias.length > 0 ? (
+                          <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] text-[var(--text-secondary)]">
+                            {resumoIa.resumo.pendencias.map((item, idx) => (
+                              <li key={idx}>{item}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                            Nenhuma pendência evidente no histórico.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-2.5">
+                      <p className="text-[11px] font-semibold text-[var(--brand-text)]">
+                        Próximo passo sugerido
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                        {resumoIa.resumo.proximo_passo_sugerido}
+                      </p>
+                    </div>
+
+                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-semibold text-[var(--text-primary)]">
+                          Sugestão de mensagem para WhatsApp
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void handleCopiarWaResumo()}
+                        >
+                          {copiedWaMsg ? "Copiada!" : "Copiar mensagem"}
+                        </Button>
+                      </div>
+                      <p className="mt-1.5 whitespace-pre-wrap text-[11px] text-[var(--text-secondary)]">
+                        {resumoIa.resumo.mensagem_whatsapp_sugerida}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+                      <span>
+                        Baseado em {resumoIa.contexto.mensagens_lidas} atualizações,{" "}
+                        {resumoIa.contexto.visitas_lidas} visitas e{" "}
+                        {resumoIa.contexto.documentos_listados} arquivos.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setResumoIa(null)}
+                        className="hover:text-[var(--text-primary)] hover:underline"
+                      >
+                        Ocultar resumo
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
               <form
                 onSubmit={handleSendMensagem}
                 onDragOver={(e) => {
@@ -989,6 +1303,120 @@ export function ClientDossierDrawer({
                 </div>
               </div>
 
+              {analiseDocErro ? (
+                <Alert tone="error" className="text-xs">
+                  {analiseDocErro}
+                </Alert>
+              ) : null}
+
+              {analiseDoc ? (
+                <div className="space-y-3 rounded-xl border border-[var(--brand-primary)]/40 bg-[var(--surface-muted)]/40 p-4 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[var(--text-primary)]">
+                        Leitura inteligente: {analiseDoc.documento.nome_original}
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        <Badge tone="brand">
+                          {analiseDoc.analise.tipo_documento}
+                        </Badge>
+                        {analiseDoc.analise.data_documento ? (
+                          <Badge tone="neutral">
+                            Data: {analiseDoc.analise.data_documento}
+                          </Badge>
+                        ) : null}
+                        {analiseDoc.analise.beneficio_sugerido ? (
+                          <Badge tone="success">
+                            Sugestão: {analiseDoc.analise.beneficio_sugerido}
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAnaliseDoc(null)}
+                      className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:underline"
+                    >
+                      Fechar
+                    </button>
+                  </div>
+
+                  {analiseDoc.analise.cid_principal ||
+                  analiseDoc.analise.cids_secundarios.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                        CIDs identificados:
+                      </span>
+                      {analiseDoc.analise.cid_principal ? (
+                        <Badge tone="brand">
+                          Principal: {analiseDoc.analise.cid_principal}
+                        </Badge>
+                      ) : null}
+                      {analiseDoc.analise.cids_secundarios.map((cid) => (
+                        <Badge key={cid} tone="neutral">
+                          {cid}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Nenhum código CID-10 legível encontrado neste arquivo.
+                    </p>
+                  )}
+
+                  <div>
+                    <p className="text-[11px] font-semibold text-[var(--text-primary)]">
+                      Resumo técnico
+                    </p>
+                    <p className="mt-0.5 text-[var(--text-secondary)]">
+                      {analiseDoc.analise.resumo_tecnico}
+                    </p>
+                  </div>
+
+                  {analiseDoc.analise.pendencias_identificadas.length > 0 ? (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5">
+                      <p className="text-[11px] font-semibold text-amber-400">
+                        Pontos de atenção / Pendências
+                      </p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-[var(--text-secondary)]">
+                        {analiseDoc.analise.pendencias_identificadas.map(
+                          (item, idx) => (
+                            <li key={idx}>{item}</li>
+                          )
+                        )}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+                    {analiseDoc.analise.cid_principal ||
+                    analiseDoc.analise.cids_secundarios.length > 0 ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={aplicandoCids}
+                        onClick={() => void handleAplicarCidsNaFicha()}
+                      >
+                        {aplicandoCids
+                          ? "Aplicando..."
+                          : "Aplicar CIDs na Ficha"}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={salvandoAnaliseChat}
+                      onClick={() => void handleSalvarAnaliseComoAtualizacao()}
+                    >
+                      {salvandoAnaliseChat
+                        ? "Salvando..."
+                        : "Salvar resumo nas Atualizações"}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
               {loadingDocs ? (
                 <p className="text-xs text-[var(--text-muted)]">
                   Carregando arquivos...
@@ -1014,14 +1442,27 @@ export function ClientDossierDrawer({
                           {new Date(doc.criado_em).toLocaleDateString("pt-BR")}
                         </p>
                       </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => handleOpenDocumento(doc)}
-                      >
-                        Visualizar
-                      </Button>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={analisandoDocId !== null}
+                          onClick={() => void handleAnalisarDocumentoIa(doc)}
+                        >
+                          {analisandoDocId === doc.id
+                            ? "Analisando..."
+                            : "Analisar com IA"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => handleOpenDocumento(doc)}
+                        >
+                          Visualizar
+                        </Button>
+                      </div>
                     </li>
                   ))}
                 </ul>
