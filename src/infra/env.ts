@@ -31,14 +31,15 @@ export interface StorageEnv {
 
 export interface AiEnv {
   configured: boolean;
+  provider: "google" | "gateway" | null;
   modelId: string | null;
-  reason?: "MISSING_MODEL_ID" | "INVALID_MODEL_ID" | "MISSING_GATEWAY_AUTH";
+  reason?: "MISSING_MODEL_ID" | "INVALID_MODEL_ID" | "MISSING_AI_AUTH";
 }
 
 const aiModelIdSchema = z
   .string()
   .trim()
-  .regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/i);
+  .regex(/^[a-z0-9._-]+(?:\/[a-z0-9._-]+)?$/i);
 
 export function getPublicSupabaseEnv(): PublicSupabaseEnv {
   const parsed = serverEnvSchema.safeParse({
@@ -94,6 +95,7 @@ export function getAiEnv(): AiEnv {
   if (!rawModel) {
     return {
       configured: false,
+      provider: null,
       modelId: null,
       reason: "MISSING_MODEL_ID",
     };
@@ -103,29 +105,38 @@ export function getAiEnv(): AiEnv {
   if (!parsedModel.success) {
     return {
       configured: false,
+      provider: null,
       modelId: null,
       reason: "INVALID_MODEL_ID",
     };
   }
 
-  // Na Vercel (VERCEL=1), o SDK resolve o token OIDC dinamicamente por requisicao
-  // via contexto de request (@vercel/oidc), mesmo quando VERCEL_OIDC_TOKEN nao esta em process.env.
-  const hasAuth = Boolean(
+  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()) {
+    return {
+      configured: true,
+      provider: "google",
+      modelId: parsedModel.data.replace(/^google\//i, ""),
+    };
+  }
+
+  const hasGatewayAuth = Boolean(
     process.env.AI_GATEWAY_API_KEY?.trim() ||
       process.env.VERCEL_OIDC_TOKEN?.trim() ||
       process.env.VERCEL === "1"
   );
 
-  if (!hasAuth) {
+  if (!hasGatewayAuth) {
     return {
       configured: false,
+      provider: null,
       modelId: null,
-      reason: "MISSING_GATEWAY_AUTH",
+      reason: "MISSING_AI_AUTH",
     };
   }
 
   return {
     configured: true,
+    provider: "gateway",
     modelId: parsedModel.data,
   };
 }

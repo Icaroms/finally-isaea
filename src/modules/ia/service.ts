@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { google } from "@ai-sdk/google";
 import { generateText, Output } from "ai";
 import { getAiEnv } from "@/infra/env";
 import { createStorageService } from "@/infra/storage";
@@ -56,18 +57,18 @@ function calculateAgeFromIso(dateIso: string | null | undefined): number | null 
   return age >= 0 && age <= 130 ? age : null;
 }
 
-function requireAiConfigured(requestId: string): string {
+function resolveAiModel(requestId: string) {
   const aiEnv = getAiEnv();
-  if (!aiEnv.configured || !aiEnv.modelId) {
+  if (!aiEnv.configured || !aiEnv.modelId || !aiEnv.provider) {
     const detail =
       aiEnv.reason === "MISSING_MODEL_ID"
         ? "Variavel AI_MODEL_ID nao encontrada neste ambiente (faca Redeploy apos adicionar)."
         : aiEnv.reason === "INVALID_MODEL_ID"
-          ? "Formato invalido em AI_MODEL_ID (use o padrao provedor/modelo)."
-          : "Credenciais do Gateway de IA ausentes (defina AI_GATEWAY_API_KEY ou ative OIDC na Vercel).";
+          ? "Formato invalido em AI_MODEL_ID."
+          : "Credencial de IA ausente (defina GOOGLE_GENERATIVE_AI_API_KEY nas variaveis de ambiente).";
     throw new AppServiceError(503, "AI_UNCONFIGURED", detail, requestId);
   }
-  return aiEnv.modelId;
+  return aiEnv.provider === "google" ? google(aiEnv.modelId) : aiEnv.modelId;
 }
 
 export interface ResumoHistoricoResult {
@@ -97,7 +98,7 @@ export async function resumirHistoricoCliente(
     );
   }
 
-  const modelId = requireAiConfigured(meta.requestId);
+  const model = resolveAiModel(meta.requestId);
 
   const { data: cliente, error: clienteError } = await findClienteAtivoById(
     supabase,
@@ -207,7 +208,7 @@ export async function resumirHistoricoCliente(
 
   try {
     const result = await generateText({
-      model: modelId,
+      model,
       output: Output.object({
         schema: resumoHistoricoOutputSchema,
       }),
@@ -265,7 +266,7 @@ export async function resumirHistoricoCliente(
     throw new AppServiceError(
       502,
       "AI_EXECUTION_FAILED",
-      "Nao foi possivel gerar o resumo agora. Verifique os creditos/configuracao do Gateway de IA e tente novamente.",
+      "Nao foi possivel gerar o resumo agora. Verifique GOOGLE_GENERATIVE_AI_API_KEY e AI_MODEL_ID nas variaveis de ambiente.",
       meta.requestId
     );
   }
@@ -298,7 +299,7 @@ export async function analisarDocumentoCliente(
     );
   }
 
-  const modelId = requireAiConfigured(meta.requestId);
+  const model = resolveAiModel(meta.requestId);
 
   const { data: doc, error: docError } = await findDocumentoById(
     supabase,
@@ -395,7 +396,7 @@ export async function analisarDocumentoCliente(
 
   try {
     const result = await generateText({
-      model: modelId,
+      model,
       output: Output.object({
         schema: analiseDocumentoOutputSchema,
       }),
@@ -489,7 +490,7 @@ export async function analisarDocumentoCliente(
     throw new AppServiceError(
       502,
       "AI_EXECUTION_FAILED",
-      "Nao foi possivel analisar este documento agora. Verifique os creditos/configuracao do Gateway de IA e tente novamente.",
+      "Nao foi possivel analisar este documento agora. Verifique GOOGLE_GENERATIVE_AI_API_KEY e AI_MODEL_ID nas variaveis de ambiente.",
       meta.requestId
     );
   }
