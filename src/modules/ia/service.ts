@@ -12,6 +12,7 @@ import {
 import {
   normalizeCidCode,
   normalizeCidList,
+  reconcileTitularidadeStatus,
   sanitizeTextForModel,
 } from "@/modules/ia/sanitize";
 import {
@@ -466,15 +467,20 @@ export async function analisarDocumentoCliente(
 
   const fileBytes = new Uint8Array(await fileResponse.arrayBuffer());
 
+  const nascFormatada = cliente.data_nascimento
+    ? cliente.data_nascimento.split("-").reverse().join("/")
+    : "Nao informada";
+
   const system = [
-    "Voce e um analista documental especializado em previdencia social brasileira (INSS).",
-    "Leia o documento anexado (laudo medico, atestado, exame, receituario ou carta do INSS) e extraia exclusivamente informacoes visiveis no arquivo.",
+    "Voce e um analista documental e auditor de conformidade especializado em previdencia social brasileira (INSS).",
+    "Sua PRIMEIRA obrigacao e conferir se o documento anexado (laudo medico, exame, atestado, contrato, procuracao, documento de identidade, comprovante ou carta do INSS) realmente pertence ao titular da pasta informado.",
     "Regras obrigatorias:",
     "1. Responda em portugues do Brasil com acentuacao correta.",
-    "2. Extraia codigos CID-10 exatamente como escritos (ex: M54.5, F32.2, I10). Se nao houver CID legivel, retorne null.",
-    "3. Nunca inclua numero de CPF, RG ou senhas no resumo tecnico.",
-    "4. Sinalize em pendencias_identificadas se faltar data, assinatura/CRM do medico, se o documento estiver ilegivel ou se nao descrever limitacao/incapacidade.",
-    "5. Nunca use a palavra 'dossie'.",
+    "2. Conferencia de titularidade (CRITICO): compare o nome do paciente/titular/outorgante escrito no documento com o titular da pasta. Se o documento estiver em nome de OUTRA pessoa, marque titularidade_status como 'divergente', informe o nome encontrado em titular_identificado e inclua um alerta claro em pendencias_identificadas.",
+    "3. Extraia codigos CID-10 exatamente como escritos (ex: M54.5, F32.2, I10). Se nao houver CID legivel, retorne null.",
+    "4. Nunca inclua numero de CPF completo, RG ou senhas no resumo tecnico.",
+    "5. Sinalize em pendencias_identificadas se faltar data, assinatura/CRM do medico, assinatura do cliente (em contratos/procuracoes), se o documento estiver ilegivel ou se nao descrever limitacao/incapacidade.",
+    "6. Nunca use a palavra 'dossie'.",
   ].join("\n");
 
   try {
@@ -493,7 +499,14 @@ export async function analisarDocumentoCliente(
               content: [
                 {
                   type: "text",
-                  text: `Analise este documento anexado na pasta do cliente (nome do arquivo: ${doc.nome_original}). Extraia tipo, data, CIDs, resumo tecnico e pendencias.`,
+                  text: [
+                    `Titular da pasta (cliente esperado): ${cliente.nome_completo}`,
+                    `Data de nascimento do cliente: ${nascFormatada}`,
+                    `CPF mascarado do cliente (para conferencia parcial): ${cliente.cpf_mascarado}`,
+                    `Nome do arquivo anexado: ${doc.nome_original}`,
+                    "",
+                    "Verifique primeiro se o documento pertence de fato ao titular da pasta acima. Em seguida, extraia tipo, data, CIDs, resumo tecnico e pendencias.",
+                  ].join("\n"),
                 },
                 {
                   type: "file",
@@ -515,14 +528,44 @@ export async function analisarDocumentoCliente(
       cidPrincipal
     );
 
+    const titularIdentificado = result.output.titular_identificado
+      ? sanitizeTextForModel(result.output.titular_identificado, 160)
+      : null;
+
+    const titularidadeStatus = reconcileTitularidadeStatus({
+      clienteNome: cliente.nome_completo,
+      titularIdentificado,
+      modelStatus: result.output.titularidade_status,
+    });
+
+    const pendenciasBase = (result.output.pendencias_identificadas ?? [])
+      .map((p) => sanitizeTextForModel(p, 300))
+      .filter(Boolean);
+
+    if (
+      titularidadeStatus === "divergente" &&
+      !pendenciasBase.some((p) => /titular|outra pessoa|diverg/i.test(p))
+    ) {
+      pendenciasBase.unshift(
+        `Titularidade divergente: documento em nome de ${titularIdentificado ?? "outra pessoa"}, diferente de ${cliente.nome_completo}.`
+      );
+    }
+
+    const titularidadeJustificativa =
+      titularidadeStatus === "divergente" &&
+      result.output.titularidade_status !== "divergente"
+        ? `O nome identificado no documento (${titularIdentificado ?? "outro titular"}) diverge do titular desta pasta (${cliente.nome_completo}).`
+        : sanitizeTextForModel(result.output.titularidade_justificativa, 300);
+
     const normalized: AnaliseDocumentoOutput = {
       ...result.output,
+      titular_identificado: titularIdentificado,
+      titularidade_status: titularidadeStatus,
+      titularidade_justificativa: titularidadeJustificativa,
       cid_principal: cidPrincipal,
       cids_secundarios: cidsSecundarios,
       resumo_tecnico: sanitizeTextForModel(result.output.resumo_tecnico, 1500),
-      pendencias_identificadas: (result.output.pendencias_identificadas ?? [])
-        .map((p) => sanitizeTextForModel(p, 300))
-        .filter(Boolean),
+      pendencias_identificadas: pendenciasBase,
     };
 
     await recordDomainAudit(supabase, {
@@ -536,6 +579,7 @@ export async function analisarDocumentoCliente(
         mime_type: doc.mime_type,
         tamanho_bytes: doc.tamanho_bytes,
         tipo_documento: normalized.tipo_documento,
+        titularidade_status: normalized.titularidade_status,
         cid_principal: normalized.cid_principal,
         total_cids_secundarios: normalized.cids_secundarios.length,
         tokens_entrada: result.usage?.inputTokens ?? null,

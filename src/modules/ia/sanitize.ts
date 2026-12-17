@@ -55,3 +55,59 @@ export function normalizeCidList(
   }
   return result;
 }
+
+const NAME_STOPWORDS = new Set(["da", "de", "do", "das", "dos", "e"]);
+
+function tokenizeNormalizedName(name: string | null | undefined): string[] {
+  if (!name) return [];
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter((token) => token.length >= 2 && !NAME_STOPWORDS.has(token));
+}
+
+export type TitularidadeStatus =
+  | "compativel"
+  | "divergente"
+  | "nao_identificado";
+
+export function reconcileTitularidadeStatus(params: {
+  clienteNome: string;
+  titularIdentificado: string | null | undefined;
+  modelStatus: TitularidadeStatus;
+}): TitularidadeStatus {
+  const docTokens = tokenizeNormalizedName(params.titularIdentificado);
+  if (docTokens.length === 0) {
+    return params.modelStatus === "divergente"
+      ? "divergente"
+      : "nao_identificado";
+  }
+
+  const clientTokens = tokenizeNormalizedName(params.clienteNome);
+  if (clientTokens.length === 0) {
+    return params.modelStatus;
+  }
+
+  const clientSet = new Set(clientTokens);
+  const matchingTokens = docTokens.filter((t) => clientSet.has(t));
+
+  // Se o documento traz um nome completo (>= 2 palavras) e NENHUMA palavra
+  // coincide com o nome do titular da pasta, forca divergencia deterministicamente.
+  if (docTokens.length >= 2 && matchingTokens.length === 0) {
+    return "divergente";
+  }
+
+  // Se o primeiro nome diverge e menos da metade dos tokens coincide, tambem e divergente.
+  if (
+    docTokens.length >= 2 &&
+    docTokens[0] !== clientTokens[0] &&
+    matchingTokens.length < Math.ceil(Math.min(docTokens.length, clientTokens.length) / 2)
+  ) {
+    return "divergente";
+  }
+
+  return params.modelStatus;
+}

@@ -4,6 +4,7 @@ import {
   maskPossibleSecrets,
   normalizeCidCode,
   normalizeCidList,
+  reconcileTitularidadeStatus,
   sanitizeTextForModel,
 } from "@/modules/ia/sanitize";
 import {
@@ -55,6 +56,9 @@ describe("IA LGPD sanitizer", () => {
     expect(resumo.pontos_concluidos).toHaveLength(1);
 
     const analise = analiseDocumentoOutputSchema.parse({
+      titular_identificado: "MARIA JESUILA PEREIRA DE LIRA",
+      titularidade_status: "compativel",
+      titularidade_justificativa: "Nome no documento coincide com a titular.",
       tipo_documento: "Laudo Medico",
       data_documento: "10/11/2026",
       cid_principal: "M54.5",
@@ -64,5 +68,31 @@ describe("IA LGPD sanitizer", () => {
       beneficio_sugerido: "Auxilio-Doenca",
     });
     expect(analise.cid_principal).toBe("M54.5");
+  });
+
+  it("forca titularidade divergente quando o documento pertence a outra pessoa", () => {
+    expect(
+      reconcileTitularidadeStatus({
+        clienteNome: "MARIA JESUILA PEREIRA DE LIRA",
+        titularIdentificado: "PAULO SERGIO DA SILVA",
+        modelStatus: "compativel",
+      })
+    ).toBe("divergente");
+
+    expect(
+      reconcileTitularidadeStatus({
+        clienteNome: "MARIA JESUILA PEREIRA DE LIRA",
+        titularIdentificado: "Maria Jesuíla Pereira de Lira",
+        modelStatus: "compativel",
+      })
+    ).toBe("compativel");
+
+    expect(
+      reconcileTitularidadeStatus({
+        clienteNome: "MARIA JESUILA PEREIRA DE LIRA",
+        titularIdentificado: null,
+        modelStatus: "compativel",
+      })
+    ).toBe("nao_identificado");
   });
 });
