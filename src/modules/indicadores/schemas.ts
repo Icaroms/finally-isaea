@@ -21,6 +21,7 @@ export const createIndicadorSchema = z.object({
     emptyToNull,
     z.string().trim().max(500, "Observacoes excedem 500 caracteres.").nullable().optional()
   ),
+  engajado: z.boolean().optional(),
 });
 
 export type CreateIndicadorInput = z.infer<typeof createIndicadorSchema>;

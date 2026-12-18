@@ -11,16 +11,20 @@ import type {
   CreateAtendimentoInput,
   FinalizarAtendimentoInput,
   ListAtendimentosQuery,
+  ListHistoricoAtendimentosQuery,
   RedirecionarAtendimentoInput,
 } from "@/modules/atendimentos/schemas";
 import {
   cancelarAtendimentoRpc,
+  devolverAtendimentoFilaRpc,
   finalizarAtendimentoRpc,
   insertAtendimentoRecord,
   listAtendimentosDiaRpc,
+  listHistoricoAtendimentosRpc,
   puxarAtendimentoRpc,
   redirecionarAtendimentoRpc,
   type AtendimentoDiaDTO,
+  type AtendimentoHistoricoDTO,
   type AtendimentoInsertRow,
 } from "@/modules/atendimentos/repository";
 
@@ -66,6 +70,7 @@ export async function createAtendimentoRecepcao(
     mesa_destino: input.mesa_destino,
     beneficio_foco: input.beneficio_foco ?? null,
     observacao_recepcao: input.observacao_recepcao ?? null,
+    prioridades: input.prioridades ?? [],
     recepcionista_id: actor.id,
     criado_por: actor.id,
   });
@@ -196,7 +201,10 @@ export async function finalizarAtendimentoComercial(
     input.encaminhar_mesa ?? null,
     input.beneficios_avaliados ?? null,
     input.contrato_assinado ?? null,
-    input.procuracao_assinada ?? null
+    input.procuracao_assinada ?? null,
+    input.etapa_desfecho ?? null,
+    input.govbr_situacao ?? null,
+    input.govbr_observacao ?? null
   );
 
   if (error || !data) {
@@ -332,4 +340,73 @@ export async function redirecionarAtendimentoAguardando(
   }
 
   return data;
+}
+
+export async function devolverAtendimentoParaFila(
+  supabase: SupabaseClient,
+  atendimentoId: string,
+  meta: RequestMeta
+) {
+  await requireActiveColaborador(supabase, meta);
+
+  const { data, error, code } = await devolverAtendimentoFilaRpc(
+    supabase,
+    atendimentoId
+  );
+
+  if (error || !data) {
+    const isNotFound = code === "P0002";
+    const isConflict = code === "P0001";
+    const isForbidden = code === "42501";
+
+    throw new AppServiceError(
+      isNotFound ? 404 : isConflict ? 409 : isForbidden ? 403 : 400,
+      isNotFound
+        ? "ATENDIMENTO_NOT_FOUND"
+        : isConflict
+          ? "ATENDIMENTO_INVALID_STATE"
+          : isForbidden
+            ? "FORBIDDEN"
+            : "ATENDIMENTO_RETURN_FAILED",
+      isNotFound
+        ? "Atendimento nao encontrado."
+        : isForbidden
+          ? "Apenas o atendente responsavel ou administrador pode devolver este atendimento para a fila."
+          : isConflict
+            ? "Somente atendimentos em andamento podem voltar para a fila."
+            : "Nao foi possivel devolver o atendimento para a fila.",
+      meta.requestId
+    );
+  }
+
+  return data;
+}
+
+export async function listHistoricoAtendimentos(
+  supabase: SupabaseClient,
+  query: ListHistoricoAtendimentosQuery,
+  meta: RequestMeta
+): Promise<{ atendimentos: AtendimentoHistoricoDTO[] }> {
+  await requireActiveColaborador(supabase, meta);
+
+  const { data, error } = await listHistoricoAtendimentosRpc(supabase, {
+    q: query.q ?? null,
+    mesa: query.mesa ?? null,
+    etapa: query.etapa ?? null,
+    atendente_id: query.atendente_id ?? null,
+    periodo: query.periodo ?? "7dias",
+    limit: query.limit ?? 100,
+    offset: query.offset ?? 0,
+  });
+
+  if (error) {
+    throw new AppServiceError(
+      500,
+      "HISTORICO_LIST_FAILED",
+      "Falha ao consultar historico de atendimentos.",
+      meta.requestId
+    );
+  }
+
+  return { atendimentos: data };
 }

@@ -153,12 +153,31 @@ export async function createCliente(
     cadunico_status: cadStatus,
     cadunico_ultima_atualizacao:
       cadStatus === "possui" ? (input.cadunico_ultima_atualizacao ?? null) : null,
-    indicador_id: input.indicador_id ?? null,
-    indicador_avulso: input.indicador_id ? null : (input.indicador_avulso ?? null),
+    indicador_id: input.sem_indicador ? null : (input.indicador_id ?? null),
+    indicador_avulso:
+      input.sem_indicador || input.indicador_id
+        ? null
+        : (input.indicador_avulso ?? null),
+    sem_indicador: Boolean(input.sem_indicador),
     cid_principal: input.cid_principal ?? null,
     cids_secundarios: input.cids_secundarios ?? [],
     beneficio_interesse: input.beneficio_interesse ?? null,
     beneficios_avaliados: input.beneficios_avaliados ?? [],
+    possui_representante: Boolean(input.possui_representante),
+    representante_tipo: input.possui_representante
+      ? (input.representante_tipo ?? "representante_legal")
+      : null,
+    representante_nome: input.possui_representante
+      ? (input.representante_nome ?? null)
+      : null,
+    representante_vinculo: input.possui_representante
+      ? (input.representante_vinculo ?? null)
+      : null,
+    representante_cpf: input.possui_representante
+      ? (input.representante_cpf ?? null)
+      : null,
+    govbr_situacao: input.govbr_situacao ?? "nao_informado",
+    govbr_observacao: input.govbr_observacao ?? null,
     criado_por: actor.id,
   });
 
@@ -267,6 +286,14 @@ export async function updateCliente(
     "cids_secundarios",
     "beneficio_interesse",
     "beneficios_avaliados",
+    "possui_representante",
+    "representante_tipo",
+    "representante_nome",
+    "representante_vinculo",
+    "representante_cpf",
+    "govbr_situacao",
+    "govbr_observacao",
+    "sem_indicador",
   ];
 
   for (const key of fields) {
@@ -278,10 +305,21 @@ export async function updateCliente(
   if (patch.cadunico_status && patch.cadunico_status !== "possui") {
     patch.cadunico_ultima_atualizacao = null;
   }
-  if (patch.indicador_id) {
+  if (patch.sem_indicador === true) {
+    patch.indicador_id = null;
     patch.indicador_avulso = null;
+  } else if (patch.indicador_id) {
+    patch.indicador_avulso = null;
+    patch.sem_indicador = false;
   } else if (patch.indicador_avulso) {
     patch.indicador_id = null;
+    patch.sem_indicador = false;
+  }
+  if (patch.possui_representante === false) {
+    patch.representante_tipo = null;
+    patch.representante_nome = null;
+    patch.representante_vinculo = null;
+    patch.representante_cpf = null;
   }
 
   if (input.contrato_assinado !== undefined) {

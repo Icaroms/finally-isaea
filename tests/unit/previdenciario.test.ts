@@ -1,15 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildWhatsAppUrl,
   calculateAgeFromIsoDate,
+  ETAPAS_DESFECHO,
   formatCpfInput,
   formatDurationMs,
   formatPhoneInput,
+  getPrioridadeNivel,
+  getPrioridadeSortRank,
   isCadUnicoDesatualizado,
   isValidCid10,
   normalizeUpperName,
   parseCidsList,
   suggestBeneficiosByBirthDate,
 } from "@/shared/previdenciario";
+import { createClienteSchema } from "@/modules/clientes/schemas";
+import { finalizarAtendimentoSchema } from "@/modules/atendimentos/schemas";
 
 describe("Helpers de dominio previdenciario", () => {
   it("normaliza nome para caixa alta removendo espacos extras", () => {
@@ -72,5 +78,56 @@ describe("Helpers de dominio previdenciario", () => {
     expect(formatDurationMs(65_000)).toBe("01:05");
     expect(formatDurationMs(3_661_000)).toBe("01:01:01");
     expect(formatDurationMs(-5000)).toBe("00:00");
+  });
+
+  it("ordena prioridades corretamente (urgente -> preferencial -> normal) e monta URL WhatsApp", () => {
+    expect(getPrioridadeNivel(["pagamento_banco"])).toBe("urgente");
+    expect(getPrioridadeNivel(["preferencial_60_mais"])).toBe("preferencial");
+    expect(getPrioridadeNivel(["acompanhamento_prioritario"])).toBe(
+      "preferencial"
+    );
+    expect(getPrioridadeNivel([])).toBe("normal");
+    expect(getPrioridadeSortRank(["fragilidade_saude"])).toBeLessThan(
+      getPrioridadeSortRank(["preferencial_60_mais"])
+    );
+    expect(getPrioridadeSortRank(["preferencial_60_mais"])).toBeLessThan(
+      getPrioridadeSortRank([])
+    );
+
+    expect(buildWhatsAppUrl("(92) 99999-8888")).toBe(
+      "https://wa.me/5592999998888"
+    );
+    expect(buildWhatsAppUrl("12345")).toBeNull();
+    expect(ETAPAS_DESFECHO).toHaveLength(7);
+  });
+
+  it("valida Representante Legal com CPF e etapa de desfecho", () => {
+    const valid = createClienteSchema.safeParse({
+      nome_completo: "Lucas da Silva",
+      cpf: "52998224725",
+      possui_representante: true,
+      representante_tipo: "representante_legal",
+      representante_nome: "Maria da Silva",
+      representante_vinculo: "Mae",
+      representante_cpf: "11144477735",
+      govbr_situacao: "precisa_recuperar",
+      sem_indicador: true,
+    });
+    expect(valid.success).toBe(true);
+
+    const missingRepName = createClienteSchema.safeParse({
+      nome_completo: "Lucas da Silva",
+      cpf: "52998224725",
+      possui_representante: true,
+      representante_tipo: "curador",
+    });
+    expect(missingRepName.success).toBe(false);
+
+    const finishValid = finalizarAtendimentoSchema.safeParse({
+      etapa_desfecho: "pendente_documentacao",
+      govbr_situacao: "precisa_recuperar",
+      govbr_observacao: "SMS vai para a filha",
+    });
+    expect(finishValid.success).toBe(true);
   });
 });

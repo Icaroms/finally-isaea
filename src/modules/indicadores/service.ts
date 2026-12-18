@@ -42,6 +42,7 @@ export async function createIndicador(
     nome: input.nome,
     telefone: input.telefone ?? null,
     observacoes: input.observacoes ?? null,
+    engajado: Boolean(input.engajado),
     criado_por: actor.id,
   });
 

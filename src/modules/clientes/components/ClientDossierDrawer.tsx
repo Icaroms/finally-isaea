@@ -13,18 +13,25 @@ import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_CONCRETOS,
   BENEFICIOS_PREVIDENCIARIOS,
+  buildWhatsAppUrl,
+  formatCpfInput,
   formatDurationMs,
   formatPhoneInput,
   getBeneficioShortLabel,
   getMesaLabel,
+  getRepresentanteTipoLabel,
   getTagAtendimentoLabel,
+  GOVBR_SITUACOES,
   normalizeUpperName,
   parseCidsList,
+  REPRESENTANTE_TIPOS,
   TAGS_ATENDIMENTO,
   type BeneficioConcreto,
   type BeneficioPrevidenciario,
   type CadUnicoStatus,
+  type GovBrSituacao,
   type MesaAtendimento,
+  type RepresentanteTipo,
   type TagAtendimento,
   type TelefoneAdicional,
   type TelefoneTipo,
@@ -37,7 +44,14 @@ import {
   Input,
   Select,
 } from "@/shared/ui/primitives";
-import { IconLock, IconX } from "@/shared/ui/icons";
+import {
+  IconFileText,
+  IconKey,
+  IconLock,
+  IconUserCheck,
+  IconWhatsApp,
+  IconX,
+} from "@/shared/ui/icons";
 import { FloatingToast } from "@/shared/ui/Toast";
 import {
   RichMessageContent,
@@ -138,6 +152,7 @@ export function ClientDossierDrawer({
   const [sensivelMfaRequired, setSensivelMfaRequired] = useState(false);
   const [sensivelData, setSensivelData] = useState<{
     cpf: string;
+    representante_cpf: string | null;
     possui_senha_gov: boolean;
     pode_ver_senha_gov: boolean;
     senha_gov: string | null;
@@ -145,9 +160,9 @@ export function ClientDossierDrawer({
   } | null>(null);
   const [novaSenhaGov, setNovaSenhaGov] = useState("");
   const [savingSenhaGov, setSavingSenhaGov] = useState(false);
-  const [copiedField, setCopiedField] = useState<"nome" | "cpf" | "gov" | null>(
-    null
-  );
+  const [copiedField, setCopiedField] = useState<
+    "nome" | "cpf" | "rep_cpf" | "gov" | null
+  >(null);
 
   const [drawerFeedback, setDrawerFeedback] = useState<{
     tone: "success" | "error";
@@ -202,6 +217,15 @@ export function ClientDossierDrawer({
   const [editCidPrincipal, setEditCidPrincipal] = useState("");
   const [editCidsSecRaw, setEditCidsSecRaw] = useState("");
   const [editObs, setEditObs] = useState("");
+  const [editPossuiRep, setEditPossuiRep] = useState(false);
+  const [editRepTipo, setEditRepTipo] =
+    useState<RepresentanteTipo>("representante_legal");
+  const [editRepNome, setEditRepNome] = useState("");
+  const [editRepVinculo, setEditRepVinculo] = useState("");
+  const [editRepCpf, setEditRepCpf] = useState("");
+  const [editGovSituacao, setEditGovSituacao] =
+    useState<GovBrSituacao>("nao_informado");
+  const [editGovObs, setEditGovObs] = useState("");
   const [savingFicha, setSavingFicha] = useState(false);
 
   const populateEditForm = useCallback((item: CarteiraClienteDTO) => {
@@ -234,6 +258,13 @@ export function ClientDossierDrawer({
     setEditCidPrincipal(item.cid_principal ?? "");
     setEditCidsSecRaw((item.cids_secundarios ?? []).join(", "));
     setEditObs(item.observacoes_gerais ?? "");
+    setEditPossuiRep(Boolean(item.possui_representante));
+    setEditRepTipo(item.representante_tipo ?? "representante_legal");
+    setEditRepNome(item.representante_nome ?? "");
+    setEditRepVinculo(item.representante_vinculo ?? "");
+    setEditRepCpf("");
+    setEditGovSituacao(item.govbr_situacao ?? "nao_informado");
+    setEditGovObs(item.govbr_observacao ?? "");
   }, []);
 
   const loadMensagens = useCallback(async (id: string) => {
@@ -334,7 +365,10 @@ export function ClientDossierDrawer({
 
   if (!clienteId) return null;
 
-  async function copyToClipboard(text: string, field: "nome" | "cpf" | "gov") {
+  async function copyToClipboard(
+    text: string,
+    field: "nome" | "cpf" | "rep_cpf" | "gov"
+  ) {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(field);
@@ -547,6 +581,7 @@ export function ClientDossierDrawer({
     try {
       const res = await fetchJsonSafe<{
         cpf?: string;
+        representante_cpf?: string | null;
         possui_senha_gov?: boolean;
         pode_ver_senha_gov?: boolean;
         senha_gov?: string | null;
@@ -561,7 +596,7 @@ export function ClientDossierDrawer({
         } else {
           setDrawerFeedback({
             tone: "error",
-            text: res.data?.error ?? "Nao foi possivel revelar os dados.",
+            text: res.data?.error ?? "Não foi possível revelar os dados.",
           });
         }
         return;
@@ -570,6 +605,7 @@ export function ClientDossierDrawer({
       if (res.data?.cpf) {
         setSensivelData({
           cpf: res.data.cpf,
+          representante_cpf: res.data.representante_cpf ?? null,
           possui_senha_gov: Boolean(res.data.possui_senha_gov),
           pode_ver_senha_gov: Boolean(res.data.pode_ver_senha_gov),
           senha_gov: res.data.senha_gov ?? null,
@@ -662,6 +698,20 @@ export function ClientDossierDrawer({
           cid_principal: editCidPrincipal.trim() || null,
           cids_secundarios: parseCidsList(editCidsSecRaw),
           observacoes_gerais: editObs.trim() || null,
+          sem_indicador: editIndModo === "nenhum",
+          possui_representante: editPossuiRep,
+          representante_tipo: editPossuiRep ? editRepTipo : null,
+          representante_nome: editPossuiRep
+            ? normalizeUpperName(editRepNome)
+            : null,
+          representante_vinculo: editPossuiRep
+            ? editRepVinculo.trim() || null
+            : null,
+          ...(editPossuiRep && editRepCpf.replace(/\D/g, "").length > 0
+            ? { representante_cpf: editRepCpf }
+            : {}),
+          govbr_situacao: editGovSituacao,
+          govbr_observacao: editGovObs.trim() || null,
         }),
       });
 
@@ -1062,12 +1112,41 @@ export function ClientDossierDrawer({
             </div>
             {cliente ? (
               <>
-                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  {cliente.cpf_mascarado}
-                  {cliente.cid_principal
-                    ? ` · CID Principal: ${cliente.cid_principal}`
-                    : ""}
+                <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                  <span>{cliente.cpf_mascarado}</span>
+                  {cliente.cid_principal ? (
+                    <span>· CID Principal: {cliente.cid_principal}</span>
+                  ) : null}
+                  {cliente.telefone ? (
+                    <>
+                      <span>· {formatPhoneInput(cliente.telefone)}</span>
+                      {buildWhatsAppUrl(cliente.telefone) ? (
+                        <a
+                          href={buildWhatsAppUrl(cliente.telefone)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Abrir conversa no WhatsApp"
+                          aria-label={`Abrir WhatsApp de ${cliente.nome_completo}`}
+                          className="inline-flex items-center text-emerald-500 transition hover:text-emerald-400"
+                        >
+                          <IconWhatsApp className="h-3.5 w-3.5" />
+                        </a>
+                      ) : null}
+                    </>
+                  ) : null}
                 </p>
+                {cliente.possui_representante && cliente.representante_nome ? (
+                  <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
+                    <IconUserCheck className="h-3.5 w-3.5 text-[var(--brand-text)]" />
+                    <span>
+                      {getRepresentanteTipoLabel(cliente.representante_tipo)}:{" "}
+                      <strong>{cliente.representante_nome}</strong>
+                      {cliente.representante_cpf_mascarado
+                        ? ` (${cliente.representante_cpf_mascarado})`
+                        : ""}
+                    </span>
+                  </p>
+                ) : null}
                 {cliente.contrato_assinado || cliente.procuracao_assinada ? (
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {cliente.contrato_assinado ? (
@@ -1354,7 +1433,7 @@ export function ClientDossierDrawer({
                       size="sm"
                       onClick={() => msgFileInputRef.current?.click()}
                     >
-                      📎 Anexar arquivo
+                      Anexar arquivo
                     </Button>
                     {anexoArquivo ? (
                       <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--brand-soft)] px-2 py-1 text-[11px] font-medium text-[var(--brand-text)]">
@@ -1424,7 +1503,8 @@ export function ClientDossierDrawer({
                                 onClick={() => handleOpenDocumento(doc)}
                                 className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1 text-xs font-medium text-[var(--brand-text)] hover:border-[var(--brand-primary)]"
                               >
-                                <span>📄 {doc.nome_original}</span>
+                                <IconFileText className="h-3.5 w-3.5 shrink-0" />
+                                <span>{doc.nome_original}</span>
                                 <span className="text-[10px] text-[var(--text-muted)]">
                                   ({formatFileSize(doc.tamanho_bytes)})
                                 </span>
@@ -1566,7 +1646,7 @@ export function ClientDossierDrawer({
                     >
                       {copiedWaPendencias
                         ? "Copiado!"
-                        : "Copiar pendências p/ WhatsApp"}
+                        : "Copiar pendências para WhatsApp"}
                     </Button>
                   </div>
 
@@ -1843,8 +1923,9 @@ export function ClientDossierDrawer({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="truncate font-semibold text-[var(--text-primary)]">
-                              📄 {doc.nome_original}
+                            <p className="inline-flex min-w-0 items-center gap-1.5 truncate font-semibold text-[var(--text-primary)]">
+                              <IconFileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                              <span className="truncate">{doc.nome_original}</span>
                             </p>
                             {cached ? (
                               <>
@@ -2126,6 +2207,32 @@ export function ClientDossierDrawer({
                           ) : null}
                         </div>
                       </div>
+                      {sensivelData.representante_cpf ? (
+                        <div className="sm:col-span-2 border-t border-[var(--border-subtle)] pt-2">
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            CPF Completo do Representante / Curador
+                          </span>
+                          <div className="mt-0.5 flex items-center gap-2">
+                            <p className="font-mono text-sm font-semibold text-[var(--text-primary)]">
+                              {sensivelData.representante_cpf}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyToClipboard(
+                                  sensivelData.representante_cpf ?? "",
+                                  "rep_cpf"
+                                )
+                              }
+                              className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--brand-primary)]"
+                            >
+                              {copiedField === "rep_cpf"
+                                ? "Copiado!"
+                                : "Copiar"}
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
 
                     {sensivelData.pode_ver_senha_gov ? (
@@ -2207,6 +2314,135 @@ export function ClientDossierDrawer({
                         ))}
                       </Select>
                     </div>
+                    <div className="sm:col-span-2 space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/35 p-3">
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                        <input
+                          type="checkbox"
+                          checked={editPossuiRep}
+                          onChange={(e) => setEditPossuiRep(e.target.checked)}
+                          className="h-4 w-4 rounded border-[var(--border-strong)]"
+                        />
+                        <IconUserCheck className="h-4 w-4 text-[var(--brand-text)]" />
+                        <span>Representante Legal ou Curador</span>
+                      </label>
+                      {editPossuiRep ? (
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          <div>
+                            <FieldLabel htmlFor="drawer-rep-tipo">
+                              Tipo
+                            </FieldLabel>
+                            <Select
+                              id="drawer-rep-tipo"
+                              value={editRepTipo}
+                              onChange={(e) =>
+                                setEditRepTipo(
+                                  e.target.value as RepresentanteTipo
+                                )
+                              }
+                              className="mt-1 text-xs"
+                            >
+                              {REPRESENTANTE_TIPOS.map((rt) => (
+                                <option key={rt.value} value={rt.value}>
+                                  {rt.label}
+                                </option>
+                              ))}
+                            </Select>
+                          </div>
+                          <div>
+                            <FieldLabel htmlFor="drawer-rep-vinculo">
+                              Vínculo / Parentesco
+                            </FieldLabel>
+                            <Input
+                              id="drawer-rep-vinculo"
+                              value={editRepVinculo}
+                              onChange={(e) =>
+                                setEditRepVinculo(e.target.value)
+                              }
+                              placeholder="Ex: Mãe, Pai, Filho"
+                              className="mt-1 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <FieldLabel htmlFor="drawer-rep-nome">
+                              Nome completo *
+                            </FieldLabel>
+                            <Input
+                              id="drawer-rep-nome"
+                              required={editPossuiRep}
+                              value={editRepNome}
+                              onChange={(e) =>
+                                setEditRepNome(
+                                  e.target.value.toLocaleUpperCase("pt-BR")
+                                )
+                              }
+                              className="mt-1 text-xs uppercase"
+                            />
+                          </div>
+                          <div>
+                            <FieldLabel htmlFor="drawer-rep-cpf">
+                              Atualizar CPF do Representante (opcional)
+                            </FieldLabel>
+                            <Input
+                              id="drawer-rep-cpf"
+                              inputMode="numeric"
+                              maxLength={14}
+                              value={editRepCpf}
+                              onChange={(e) =>
+                                setEditRepCpf(formatCpfInput(e.target.value))
+                              }
+                              placeholder={
+                                cliente.representante_cpf_mascarado ??
+                                "000.000.000-00"
+                              }
+                              className="mt-1 font-mono text-xs"
+                            />
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="sm:col-span-2 space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/35 p-3">
+                      <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                        <IconKey className="h-3.5 w-3.5 text-[var(--brand-text)]" />
+                        <span>Situação do Acesso Meu INSS / Gov.br</span>
+                      </p>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <FieldLabel htmlFor="drawer-gov-sit">
+                            Situação
+                          </FieldLabel>
+                          <Select
+                            id="drawer-gov-sit"
+                            value={editGovSituacao}
+                            onChange={(e) =>
+                              setEditGovSituacao(
+                                e.target.value as GovBrSituacao
+                              )
+                            }
+                            className="mt-1 text-xs"
+                          >
+                            {GOVBR_SITUACOES.map((sit) => (
+                              <option key={sit.value} value={sit.value}>
+                                {sit.label}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div>
+                          <FieldLabel htmlFor="drawer-gov-obs">
+                            Observação (não digite senhas aqui)
+                          </FieldLabel>
+                          <Input
+                            id="drawer-gov-obs"
+                            value={editGovObs}
+                            onChange={(e) => setEditGovObs(e.target.value)}
+                            placeholder="Ex: SMS no celular de familiar"
+                            className="mt-1 text-xs"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
                     <div className="sm:col-span-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/35 p-3">
                       <p className="text-xs font-semibold text-[var(--text-primary)]">
                         Assinaturas (Contrato e Procuração)

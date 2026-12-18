@@ -5,9 +5,11 @@ import {
   BENEFICIO_CONCRETO_VALUES,
   BENEFICIO_VALUES,
   CADUNICO_STATUS_VALUES,
+  GOVBR_SITUACAO_VALUES,
   isValidCid10,
   normalizeCid10,
   normalizeUpperName,
+  REPRESENTANTE_TIPO_VALUES,
   TELEFONE_TIPO_VALUES,
 } from "@/shared/previdenciario";
 
@@ -101,6 +103,51 @@ const clienteExtFieldsShape = {
     .max(12, "Limite maximo de 12 beneficios.")
     .transform((arr) => Array.from(new Set(arr)))
     .optional(),
+  possui_representante: z.boolean().optional(),
+  representante_tipo: z.preprocess(
+    emptyToNull,
+    z.enum(REPRESENTANTE_TIPO_VALUES).nullable().optional()
+  ),
+  representante_nome: z.preprocess(
+    emptyToNull,
+    z
+      .string()
+      .trim()
+      .max(160, "Nome do representante excede 160 caracteres.")
+      .transform(normalizeUpperName)
+      .nullable()
+      .optional()
+  ),
+  representante_vinculo: z.preprocess(
+    emptyToNull,
+    z
+      .string()
+      .trim()
+      .max(60, "Vinculo do representante excede 60 caracteres.")
+      .nullable()
+      .optional()
+  ),
+  representante_cpf: z.preprocess(
+    emptyToNull,
+    z
+      .string()
+      .trim()
+      .transform(normalizeCpf)
+      .refine(isValidCpf, "CPF do representante invalido.")
+      .nullable()
+      .optional()
+  ),
+  govbr_situacao: z.enum(GOVBR_SITUACAO_VALUES).optional(),
+  govbr_observacao: z.preprocess(
+    emptyToNull,
+    z
+      .string()
+      .trim()
+      .max(500, "Observacao Gov.br excede 500 caracteres.")
+      .nullable()
+      .optional()
+  ),
+  sem_indicador: z.boolean().optional(),
 };
 
 export const createClienteSchema = z
@@ -173,6 +220,13 @@ export const createClienteSchema = z
         message: "Escolha um indicador fixo OU informe um indicador avulso.",
       });
     }
+    if (data.possui_representante && !data.representante_nome) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["representante_nome"],
+        message: "Informe o nome do Representante Legal ou Curador.",
+      });
+    }
   });
 
 export type CreateClienteInput = z.infer<typeof createClienteSchema>;
@@ -236,6 +290,13 @@ export const updateClienteSchema = z
         code: z.ZodIssueCode.custom,
         path: ["indicador_avulso"],
         message: "Escolha um indicador fixo OU informe um indicador avulso.",
+      });
+    }
+    if (data.possui_representante && !data.representante_nome) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["representante_nome"],
+        message: "Informe o nome do Representante Legal ou Curador.",
       });
     }
   });
