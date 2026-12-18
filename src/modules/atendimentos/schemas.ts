@@ -2,7 +2,10 @@ import { z } from "zod";
 import {
   BENEFICIO_CONCRETO_VALUES,
   BENEFICIO_VALUES,
+  ETAPA_DESFECHO_VALUES,
+  GOVBR_SITUACAO_VALUES,
   MESA_VALUES,
+  PRIORIDADE_FILA_VALUES,
 } from "@/shared/previdenciario";
 
 function emptyToNull(value: unknown): unknown {
@@ -36,6 +39,11 @@ export const createAtendimentoSchema = z.object({
       .nullable()
       .optional()
   ),
+  prioridades: z
+    .array(z.enum(PRIORIDADE_FILA_VALUES))
+    .max(5)
+    .transform((arr) => Array.from(new Set(arr)))
+    .optional(),
 });
 
 export const finalizarAtendimentoSchema = z.object({
@@ -59,6 +67,39 @@ export const finalizarAtendimentoSchema = z.object({
     .optional(),
   contrato_assinado: z.boolean().nullable().optional(),
   procuracao_assinada: z.boolean().nullable().optional(),
+  etapa_desfecho: z.preprocess(
+    emptyToNull,
+    z.enum(ETAPA_DESFECHO_VALUES).nullable().optional()
+  ),
+  govbr_situacao: z.preprocess(
+    emptyToNull,
+    z.enum(GOVBR_SITUACAO_VALUES).nullable().optional()
+  ),
+  govbr_observacao: z.preprocess(
+    emptyToNull,
+    z
+      .string()
+      .trim()
+      .max(500, "Observacao Gov.br excede 500 caracteres.")
+      .nullable()
+      .optional()
+  ),
+});
+
+export const listHistoricoAtendimentosQuerySchema = z.object({
+  q: z.preprocess(emptyToNull, z.string().trim().max(120).nullable().optional()),
+  mesa: z.preprocess(emptyToNull, z.enum(MESA_VALUES).nullable().optional()),
+  etapa: z.preprocess(
+    emptyToNull,
+    z.enum(ETAPA_DESFECHO_VALUES).nullable().optional()
+  ),
+  atendente_id: z.preprocess(
+    emptyToNull,
+    z.string().uuid().nullable().optional()
+  ),
+  periodo: z.enum(["hoje", "7dias", "30dias", "todos"]).default("7dias"),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
 });
 
 export const redirecionarAtendimentoSchema = z.object({
@@ -87,4 +128,7 @@ export type CancelarAtendimentoInput = z.infer<
 >;
 export type RedirecionarAtendimentoInput = z.infer<
   typeof redirecionarAtendimentoSchema
+>;
+export type ListHistoricoAtendimentosQuery = z.infer<
+  typeof listHistoricoAtendimentosQuerySchema
 >;

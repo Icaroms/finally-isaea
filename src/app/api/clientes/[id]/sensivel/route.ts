@@ -34,6 +34,7 @@ interface SensivelRpcRow {
   senha_gov_iv: string | null;
   senha_gov_auth_tag: string | null;
   key_version: number | null;
+  representante_cpf: string | null;
 }
 
 export async function GET(
@@ -130,6 +131,9 @@ export async function GET(
     return jsonNoStore(
       {
         cpf: formatCpfInput(row.cpf),
+        representante_cpf: row.representante_cpf
+          ? formatCpfInput(row.representante_cpf)
+          : null,
         possui_senha_gov: row.possui_senha_gov,
         pode_ver_senha_gov: row.pode_ver_senha_gov,
         senha_gov: senhaGov,

@@ -5,20 +5,29 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_PREVIDENCIARIOS,
+  buildWhatsAppUrl,
+  ETAPAS_DESFECHO,
   formatPhoneInput,
   getBeneficioShortLabel,
+  getEtapaDesfechoMeta,
+  getGovBrSituacaoLabel,
+  getRepresentanteTipoLabel,
 } from "@/shared/previdenciario";
+import { IconCopy, IconWhatsApp } from "@/shared/ui/icons";
 import { Alert, Badge, Button, Card, Input } from "@/shared/ui/primitives";
 import type { CarteiraClienteDTO } from "@/modules/clientes/repository";
+import type { IndicadorDTO } from "@/modules/indicadores/repository";
 import type { DrawerTab } from "@/modules/clientes/components/ClientDossierDrawer";
 
 interface CarteiraClientesTabProps {
   refreshKey: number;
+  indicadores: IndicadorDTO[];
   onOpenClientDrawer: (clienteId: string, tab?: DrawerTab) => void;
 }
 
 export function CarteiraClientesTab({
   refreshKey,
+  indicadores,
   onOpenClientDrawer,
 }: CarteiraClientesTabProps) {
   const [clientes, setClientes] = useState<CarteiraClienteDTO[]>([]);
@@ -37,9 +46,12 @@ export function CarteiraClientesTab({
   const [govFiltro, setGovFiltro] = useState<
     "qualquer" | "cadastrada" | "sem_senha"
   >("qualquer");
+  const [indicadorFiltro, setIndicadorFiltro] = useState<string>("");
+  const [etapaFiltro, setEtapaFiltro] = useState<string>("");
   const [ordenacao, setOrdenacao] = useState<
     "recentes" | "nome_asc" | "mais_msgs"
   >("recentes");
+  const [copiedResumoInd, setCopiedResumoInd] = useState(false);
 
   // Feedback de copia em 1 clique (chave: `${clienteId}:${campo}`)
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -145,15 +157,23 @@ export function CarteiraClientesTab({
         const nomeMatch = cl.nome_completo
           .toLocaleLowerCase("pt-BR")
           .includes(qNormalized);
+        const repMatch = (cl.representante_nome ?? "")
+          .toLocaleLowerCase("pt-BR")
+          .includes(qNormalized);
+        const indMatch = (cl.indicador_nome ?? cl.indicador_avulso ?? "")
+          .toLocaleLowerCase("pt-BR")
+          .includes(qNormalized);
         const cpfFull = sensiveisMap[cl.id]?.cpf ?? "";
         const cpfDigits = cpfFull.replace(/\D/g, "");
         const telDigits = (cl.telefone ?? "").replace(/\D/g, "");
         const cpfMatch =
           qDigits.length > 0 &&
           (cpfDigits.includes(qDigits) ||
-            cl.cpf_mascarado.includes(qNormalized));
+            cl.cpf_mascarado.includes(qNormalized) ||
+            (cl.representante_cpf_mascarado ?? "").includes(qNormalized));
         const telMatch = qDigits.length >= 3 && telDigits.includes(qDigits);
-        if (!nomeMatch && !cpfMatch && !telMatch) return false;
+        if (!nomeMatch && !repMatch && !indMatch && !cpfMatch && !telMatch)
+          return false;
       }
       if (contratoFiltro === "assinado" && !cl.contrato_assinado) return false;
       if (contratoFiltro === "pendente" && cl.contrato_assinado) return false;
@@ -163,6 +183,25 @@ export function CarteiraClientesTab({
         return false;
       if (govFiltro === "cadastrada" && !cl.possui_senha_gov) return false;
       if (govFiltro === "sem_senha" && cl.possui_senha_gov) return false;
+      if (indicadorFiltro === "__direto__") {
+        if (cl.indicador_id || cl.indicador_avulso) return false;
+      } else if (indicadorFiltro.startsWith("id:")) {
+        if (cl.indicador_id !== indicadorFiltro.slice(3)) return false;
+      } else if (indicadorFiltro.startsWith("avulso:")) {
+        if (
+          (cl.indicador_avulso ?? "").toLocaleLowerCase("pt-BR") !==
+          indicadorFiltro.slice(7).toLocaleLowerCase("pt-BR")
+        ) {
+          return false;
+        }
+      }
+      if (etapaFiltro) {
+        if (etapaFiltro === "__sem_etapa__") {
+          if (cl.ultima_etapa_desfecho) return false;
+        } else if (cl.ultima_etapa_desfecho !== etapaFiltro) {
+          return false;
+        }
+      }
       return true;
     })
     .sort((a, b) => {
@@ -218,6 +257,72 @@ export function CarteiraClientesTab({
       onClear: () => setGovFiltro("qualquer"),
     });
   }
+  const indicadoresAvulsos = Array.from(
+    new Set(
+      clientes
+        .map((c) => c.indicador_avulso?.trim())
+        .filter((v): v is string => Boolean(v))
+    )
+  ).sort((a, b) => a.localeCompare(b, "pt-BR"));
+
+  function getIndicadorFiltroLabel(val: string): string {
+    if (val === "__direto__") return "Direto no escritório";
+    if (val.startsWith("id:")) {
+      const found = indicadores.find((i) => i.id === val.slice(3));
+      return found?.nome ?? "Indicador";
+    }
+    if (val.startsWith("avulso:")) {
+      return `${val.slice(7)} (Avulso)`;
+    }
+    return val;
+  }
+
+  async function handleCopiarResumoCarteiraIndicador() {
+    const label = getIndicadorFiltroLabel(indicadorFiltro);
+    const fechados = clientesFiltrados.filter(
+      (c) => c.contrato_assinado
+    ).length;
+    const linhas = [
+      `Resumo da Carteira — ${label}`,
+      `Total de clientes: ${clientesFiltrados.length} (${fechados} com contrato assinado)`,
+      ...clientesFiltrados.map((c, idx) => {
+        const primeiroNome =
+          c.nome_completo.trim().split(/\s+/).slice(0, 2).join(" ") ||
+          "Cliente";
+        const etapa = getEtapaDesfechoMeta(c.ultima_etapa_desfecho)?.shortLabel;
+        const status = c.contrato_assinado
+          ? "Contrato assinado"
+          : etapa ?? "Em acompanhamento";
+        return `${idx + 1}. ${primeiroNome} — ${status}`;
+      }),
+    ];
+    try {
+      await navigator.clipboard.writeText(linhas.join("\n"));
+      setCopiedResumoInd(true);
+      setTimeout(() => setCopiedResumoInd(false), 1800);
+    } catch {
+      // Clipboard indisponivel
+    }
+  }
+
+  if (indicadorFiltro) {
+    activeFilterChips.push({
+      key: "indicador",
+      label: `Indicador: ${getIndicadorFiltroLabel(indicadorFiltro)}`,
+      onClear: () => setIndicadorFiltro(""),
+    });
+  }
+  if (etapaFiltro) {
+    const etapaLabel =
+      etapaFiltro === "__sem_etapa__"
+        ? "Sem etapa registrada"
+        : (getEtapaDesfechoMeta(etapaFiltro)?.shortLabel ?? etapaFiltro);
+    activeFilterChips.push({
+      key: "etapa",
+      label: `Etapa: ${etapaLabel}`,
+      onClear: () => setEtapaFiltro(""),
+    });
+  }
   if (ordenacao !== "recentes") {
     activeFilterChips.push({
       key: "ordem",
@@ -243,6 +348,8 @@ export function CarteiraClientesTab({
     setContratoFiltro("qualquer");
     setProcuracaoFiltro("qualquer");
     setGovFiltro("qualquer");
+    setIndicadorFiltro("");
+    setEtapaFiltro("");
     setOrdenacao("recentes");
   }
 
@@ -258,7 +365,7 @@ export function CarteiraClientesTab({
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Buscar cliente por nome ou CPF completo (11 dígitos)..."
+              placeholder="Buscar por nome, CPF, telefone, representante ou indicador..."
               className="flex-1"
             />
             <Button type="submit" variant="secondary">
@@ -301,7 +408,7 @@ export function CarteiraClientesTab({
 
         {/* Painel configuravel estilo YouTube/Linear */}
         {filterPanelOpen ? (
-          <div className="grid gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                 Benefício
@@ -376,6 +483,52 @@ export function CarteiraClientesTab({
 
             <div className="space-y-1.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Indicador
+              </p>
+              <select
+                value={indicadorFiltro}
+                onChange={(e) => setIndicadorFiltro(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--brand-primary)] focus:outline-none"
+              >
+                <option value="">Todos os indicadores</option>
+                <option value="__direto__">
+                  Sem indicador — Direto no escritório
+                </option>
+                {indicadores.map((ind) => (
+                  <option key={ind.id} value={`id:${ind.id}`}>
+                    {ind.nome}
+                    {ind.engajado ? " (Engajado)" : ""}
+                  </option>
+                ))}
+                {indicadoresAvulsos.map((av) => (
+                  <option key={av} value={`avulso:${av}`}>
+                    {av} (Avulso)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Última etapa
+              </p>
+              <select
+                value={etapaFiltro}
+                onChange={(e) => setEtapaFiltro(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--brand-primary)] focus:outline-none"
+              >
+                <option value="">Qualquer etapa</option>
+                <option value="__sem_etapa__">Sem etapa registrada</option>
+                {ETAPAS_DESFECHO.map((et) => (
+                  <option key={et.value} value={et.value}>
+                    {et.shortLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                 Ordenar por
               </p>
               <select
@@ -422,16 +575,32 @@ export function CarteiraClientesTab({
           </div>
 
           {!loading ? (
-            <span className="text-xs text-[var(--text-muted)] tabular-nums">
-              Mostrando{" "}
-              <strong className="text-[var(--text-primary)]">
-                {clientesFiltrados.length}
-              </strong>{" "}
-              {clientesFiltrados.length === 1 ? "cliente" : "clientes"}
-              {clientesFiltrados.length !== clientes.length
-                ? ` de ${clientes.length}`
-                : ""}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {indicadorFiltro ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  title="Copia resumo da carteira sem expor CPF, telefone, CID ou senha"
+                  onClick={() => void handleCopiarResumoCarteiraIndicador()}
+                >
+                  <IconCopy className="h-3.5 w-3.5" />
+                  {copiedResumoInd
+                    ? "Resumo copiado!"
+                    : "Copiar resumo da carteira"}
+                </Button>
+              ) : null}
+              <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                Mostrando{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {clientesFiltrados.length}
+                </strong>{" "}
+                {clientesFiltrados.length === 1 ? "cliente" : "clientes"}
+                {clientesFiltrados.length !== clientes.length
+                  ? ` de ${clientes.length}`
+                  : ""}
+              </span>
+            </div>
           ) : null}
         </div>
       </Card>
@@ -507,6 +676,10 @@ export function CarteiraClientesTab({
                   const telFormatted = cl.telefone
                     ? formatPhoneInput(cl.telefone)
                     : null;
+                  const waUrl = buildWhatsAppUrl(cl.telefone);
+                  const ultimaEtapaMeta = getEtapaDesfechoMeta(
+                    cl.ultima_etapa_desfecho
+                  );
                   return (
                     <tr
                       key={cl.id}
@@ -531,9 +704,22 @@ export function CarteiraClientesTab({
                             </span>
                           ) : null}
                         </div>
-                        {cl.cid_principal ? (
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          {cl.cid_principal ? (
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              CID: {cl.cid_principal}
+                            </span>
+                          ) : null}
+                          {ultimaEtapaMeta ? (
+                            <Badge tone={ultimaEtapaMeta.tone}>
+                              {ultimaEtapaMeta.shortLabel}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        {cl.possui_representante && cl.representante_nome ? (
                           <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                            CID: {cl.cid_principal}
+                            {getRepresentanteTipoLabel(cl.representante_tipo)}:{" "}
+                            {cl.representante_nome}
                           </p>
                         ) : null}
                       </td>
@@ -593,7 +779,11 @@ export function CarteiraClientesTab({
                                 }
                                 className="font-sans text-[11px] leading-5 text-[var(--brand-text)] hover:underline"
                               >
-                                + Cadastrar
+                                {cl.govbr_situacao &&
+                                cl.govbr_situacao !== "nao_informado" &&
+                                cl.govbr_situacao !== "senha_informada"
+                                  ? getGovBrSituacaoLabel(cl.govbr_situacao)
+                                  : "+ Cadastrar"}
                               </button>
                             )
                           ) : (
@@ -640,7 +830,7 @@ export function CarteiraClientesTab({
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-xs leading-5 text-[var(--text-secondary)]">
                         {telFormatted ? (
-                          <span className="relative inline-block">
+                          <span className="relative inline-flex items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() =>
@@ -657,6 +847,18 @@ export function CarteiraClientesTab({
                                 ({cl.telefone_tipo})
                               </span>
                             </button>
+                            {waUrl ? (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Abrir conversa no WhatsApp"
+                                aria-label={`Abrir WhatsApp de ${cl.nome_completo}`}
+                                className="inline-flex items-center text-emerald-500 transition hover:text-emerald-400"
+                              >
+                                <IconWhatsApp className="h-3.5 w-3.5" />
+                              </a>
+                            ) : null}
                             {copiedKey === telKey ? (
                               <span
                                 role="status"
@@ -678,7 +880,9 @@ export function CarteiraClientesTab({
                           cl.indicador_nome ?? cl.indicador_avulso ?? undefined
                         }
                       >
-                        {cl.indicador_nome ?? cl.indicador_avulso ?? "-"}
+                        {cl.indicador_nome ??
+                          cl.indicador_avulso ??
+                          (cl.sem_indicador ? "Direto no escritório" : "-")}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <button

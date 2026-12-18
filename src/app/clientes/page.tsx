@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import { AppShell } from "@/shared/ui/AppShell";
+import { IconHistory } from "@/shared/ui/icons";
 import { Alert, Badge } from "@/shared/ui/primitives";
 import { RecepcaoTab } from "@/modules/clientes/components/RecepcaoTab";
 import { ComercialTab } from "@/modules/clientes/components/ComercialTab";
 import { CarteiraClientesTab } from "@/modules/clientes/components/CarteiraClientesTab";
+import { HistoricoAtendimentosTab } from "@/modules/clientes/components/HistoricoAtendimentosTab";
 import {
   ClientDossierDrawer,
   type DrawerTab,
@@ -15,7 +17,7 @@ import type { AtendimentoDiaDTO } from "@/modules/atendimentos/repository";
 import type { IndicadorDTO } from "@/modules/indicadores/repository";
 import type { AtendenteAtivoDTO } from "@/modules/cargos/repository";
 
-type ActiveTab = "recepcao" | "comercial" | "carteira";
+type ActiveTab = "recepcao" | "comercial" | "carteira" | "historico";
 
 export default function ClientesPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("recepcao");
@@ -159,9 +161,9 @@ export default function ClientesPage() {
     };
   }, [loadCpfsFila]);
 
-  // Polling inteligente: pausa quando a aba do navegador esta oculta ou na Base de Clientes
+  // Polling inteligente: pausa quando a aba do navegador esta oculta ou fora da fila ao vivo
   useEffect(() => {
-    if (activeTab === "carteira") return;
+    if (activeTab === "carteira" || activeTab === "historico") return;
     const poll = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void loadAtendimentos();
@@ -243,6 +245,21 @@ export default function ClientesPage() {
           >
             <span>Base de Clientes</span>
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "historico"}
+            onClick={() => setActiveTab("historico")}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
+              activeTab === "historico"
+                ? "bg-[var(--brand-primary)] text-white shadow-xs"
+                : "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <IconHistory className="h-4 w-4" />
+            <span>Histórico</span>
+          </button>
         </div>
 
         {loadError ? (
@@ -272,9 +289,15 @@ export default function ClientesPage() {
             onRefresh={loadAtendimentos}
             onOpenClientDrawer={openClientDrawer}
           />
-        ) : (
+        ) : activeTab === "carteira" ? (
           <CarteiraClientesTab
             refreshKey={carteiraRefreshKey}
+            indicadores={indicadores}
+            onOpenClientDrawer={openClientDrawer}
+          />
+        ) : (
+          <HistoricoAtendimentosTab
+            atendentes={atendentes}
             onOpenClientDrawer={openClientDrawer}
           />
         )}

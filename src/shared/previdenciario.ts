@@ -86,6 +86,175 @@ export type CadUnicoStatus = (typeof CADUNICO_STATUS_VALUES)[number];
 export const TELEFONE_TIPO_VALUES = ["titular", "acompanhante"] as const;
 export type TelefoneTipo = (typeof TELEFONE_TIPO_VALUES)[number];
 
+export const PRIORIDADES_FILA = [
+  {
+    value: "pagamento_banco",
+    label: "Pagamento em Banco",
+    shortLabel: "Pagamento em Banco",
+    nivel: "urgente",
+  },
+  {
+    value: "fragilidade_saude",
+    label: "Fragilidade de Saúde",
+    shortLabel: "Fragilidade de Saúde",
+    nivel: "urgente",
+  },
+  {
+    value: "extrema_necessidade",
+    label: "Extrema Necessidade",
+    shortLabel: "Extrema Necessidade",
+    nivel: "urgente",
+  },
+  {
+    value: "preferencial_60_mais",
+    label: "60+ Preferencial",
+    shortLabel: "60+ Preferencial",
+    nivel: "preferencial",
+  },
+  {
+    value: "acompanhamento_prioritario",
+    label: "Acompanhamento Prioritário",
+    shortLabel: "Acompanhamento Prioritário",
+    nivel: "manejo",
+  },
+] as const;
+
+export type PrioridadeFila = (typeof PRIORIDADES_FILA)[number]["value"];
+export const PRIORIDADE_FILA_VALUES = PRIORIDADES_FILA.map((p) => p.value) as [
+  PrioridadeFila,
+  ...PrioridadeFila[],
+];
+
+export const ETAPAS_DESFECHO = [
+  {
+    value: "triagem_orientacao",
+    label: "Triagem / Orientação Inicial",
+    shortLabel: "Triagem",
+    tone: "neutral" as const,
+  },
+  {
+    value: "analise_cnis_meuinss",
+    label: "Parou na Análise (CNIS / Meu INSS)",
+    shortLabel: "Análise CNIS / Meu INSS",
+    tone: "brand" as const,
+  },
+  {
+    value: "pendente_documentacao",
+    label: "Pendente de Documentação",
+    shortLabel: "Pendente Documentação",
+    tone: "warning" as const,
+  },
+  {
+    value: "aguardando_retorno",
+    label: "Atendido — Aguardando Retorno",
+    shortLabel: "Aguardando Retorno",
+    tone: "neutral" as const,
+  },
+  {
+    value: "encaminhado_pagamento_banco",
+    label: "Encaminhado para Pagamento em Banco",
+    shortLabel: "Pagamento em Banco",
+    tone: "warning" as const,
+  },
+  {
+    value: "contrato_fechado",
+    label: "Contrato Fechado",
+    shortLabel: "Contrato Fechado",
+    tone: "success" as const,
+  },
+  {
+    value: "sem_perfil_nao_fechou",
+    label: "Sem Perfil / Não Fechou",
+    shortLabel: "Sem Perfil / Não Fechou",
+    tone: "danger" as const,
+  },
+] as const;
+
+export type EtapaDesfecho = (typeof ETAPAS_DESFECHO)[number]["value"];
+export const ETAPA_DESFECHO_VALUES = ETAPAS_DESFECHO.map((e) => e.value) as [
+  EtapaDesfecho,
+  ...EtapaDesfecho[],
+];
+
+export const GOVBR_SITUACOES = [
+  { value: "nao_informado", label: "Não informado ainda" },
+  { value: "senha_informada", label: "Senha cadastrada" },
+  { value: "precisa_recuperar", label: "Precisa recuperar acesso" },
+  { value: "nao_possui", label: "Não possui conta Gov.br" },
+] as const;
+
+export type GovBrSituacao = (typeof GOVBR_SITUACOES)[number]["value"];
+export const GOVBR_SITUACAO_VALUES = GOVBR_SITUACOES.map((s) => s.value) as [
+  GovBrSituacao,
+  ...GovBrSituacao[],
+];
+
+export const REPRESENTANTE_TIPOS = [
+  { value: "representante_legal", label: "Representante Legal" },
+  { value: "curador", label: "Curador" },
+] as const;
+
+export type RepresentanteTipo = (typeof REPRESENTANTE_TIPOS)[number]["value"];
+export const REPRESENTANTE_TIPO_VALUES = REPRESENTANTE_TIPOS.map(
+  (r) => r.value
+) as [RepresentanteTipo, ...RepresentanteTipo[]];
+
+export function getPrioridadeLabel(value: string): string {
+  return PRIORIDADES_FILA.find((p) => p.value === value)?.label ?? value;
+}
+
+export function getPrioridadeNivel(
+  prioridades: readonly string[] | null | undefined
+): "urgente" | "preferencial" | "normal" {
+  if (!prioridades || prioridades.length === 0) return "normal";
+  for (const p of prioridades) {
+    const found = PRIORIDADES_FILA.find((item) => item.value === p);
+    if (found?.nivel === "urgente") return "urgente";
+  }
+  for (const p of prioridades) {
+    const found = PRIORIDADES_FILA.find((item) => item.value === p);
+    if (found?.nivel === "preferencial" || found?.nivel === "manejo") {
+      return "preferencial";
+    }
+  }
+  return "normal";
+}
+
+export function getPrioridadeSortRank(
+  prioridades: readonly string[] | null | undefined
+): number {
+  const nivel = getPrioridadeNivel(prioridades);
+  if (nivel === "urgente") return 0;
+  if (nivel === "preferencial") return 1;
+  return 2;
+}
+
+export function getEtapaDesfechoMeta(value: string | null | undefined) {
+  if (!value) return null;
+  return ETAPAS_DESFECHO.find((e) => e.value === value) ?? null;
+}
+
+export function getGovBrSituacaoLabel(value: string | null | undefined): string {
+  if (!value) return "Não informado ainda";
+  return GOVBR_SITUACOES.find((s) => s.value === value)?.label ?? value;
+}
+
+export function getRepresentanteTipoLabel(
+  value: string | null | undefined
+): string {
+  if (!value) return "Representante";
+  return REPRESENTANTE_TIPOS.find((r) => r.value === value)?.label ?? value;
+}
+
+export function buildWhatsAppUrl(phone: string | null | undefined): string | null {
+  if (!phone) return null;
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length < 10) return null;
+  const withCountry =
+    digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
+  return `https://wa.me/${withCountry}`;
+}
+
 export interface TelefoneAdicional {
   numero: string;
   tipo: TelefoneTipo;

@@ -6,12 +6,13 @@ export interface IndicadorDTO {
   telefone: string | null;
   observacoes: string | null;
   ativo: boolean;
+  engajado: boolean;
   criado_em: string;
   atualizado_em: string;
 }
 
 const INDICADOR_COLUMNS =
-  "id, nome, telefone, observacoes, ativo, criado_em, atualizado_em";
+  "id, nome, telefone, observacoes, ativo, engajado, criado_em, atualizado_em";
 
 export async function listIndicadoresAtivosRecords(
   supabase: SupabaseClient
@@ -34,6 +35,7 @@ export async function insertIndicadorRecord(
     nome: string;
     telefone: string | null;
     observacoes: string | null;
+    engajado?: boolean;
     criado_por: string;
   }
 ): Promise<{ data: IndicadorDTO | null; error: string | null; code?: string }> {

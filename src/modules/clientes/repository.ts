@@ -3,6 +3,9 @@ import type {
   BeneficioConcreto,
   BeneficioPrevidenciario,
   CadUnicoStatus,
+  EtapaDesfecho,
+  GovBrSituacao,
+  RepresentanteTipo,
   TelefoneAdicional,
   TelefoneTipo,
 } from "@/shared/previdenciario";
@@ -32,6 +35,14 @@ export interface ClientePublicDTO {
   contrato_assinado_em?: string | null;
   procuracao_assinada?: boolean;
   procuracao_assinada_em?: string | null;
+  possui_representante?: boolean;
+  representante_tipo?: RepresentanteTipo | null;
+  representante_nome?: string | null;
+  representante_vinculo?: string | null;
+  representante_cpf_mascarado?: string | null;
+  govbr_situacao?: GovBrSituacao;
+  govbr_observacao?: string | null;
+  sem_indicador?: boolean;
   criado_em: string;
   atualizado_em: string;
 }
@@ -57,12 +68,21 @@ export interface CarteiraClienteDTO extends ClientePublicDTO {
   procuracao_assinada: boolean;
   procuracao_assinada_em: string | null;
   possui_senha_gov?: boolean;
+  possui_representante?: boolean;
+  representante_tipo?: RepresentanteTipo | null;
+  representante_nome?: string | null;
+  representante_vinculo?: string | null;
+  representante_cpf_mascarado?: string | null;
+  govbr_situacao?: GovBrSituacao;
+  govbr_observacao?: string | null;
+  sem_indicador?: boolean;
+  ultima_etapa_desfecho?: EtapaDesfecho | null;
   total_casos: number;
   total_mensagens: number;
 }
 
 const CLIENTE_PUBLIC_COLUMNS =
-  "id, nome_completo, cpf_mascarado, data_nascimento, telefone, telefone_tipo, telefone_acompanhante, nome_acompanhante, vinculo_acompanhante, telefones_adicionais, email, observacoes_gerais, cadunico_status, cadunico_ultima_atualizacao, indicador_id, indicador_avulso, cid_principal, cids_secundarios, beneficio_interesse, beneficios_avaliados, contrato_assinado, contrato_assinado_em, procuracao_assinada, procuracao_assinada_em, criado_em, atualizado_em";
+  "id, nome_completo, cpf_mascarado, data_nascimento, telefone, telefone_tipo, telefone_acompanhante, nome_acompanhante, vinculo_acompanhante, telefones_adicionais, email, observacoes_gerais, cadunico_status, cadunico_ultima_atualizacao, indicador_id, indicador_avulso, cid_principal, cids_secundarios, beneficio_interesse, beneficios_avaliados, contrato_assinado, contrato_assinado_em, procuracao_assinada, procuracao_assinada_em, possui_representante, representante_tipo, representante_nome, representante_vinculo, representante_cpf_mascarado, govbr_situacao, govbr_observacao, sem_indicador, criado_em, atualizado_em";
 
 export async function listClientesAtivosRecords(
   supabase: SupabaseClient,
@@ -156,6 +176,14 @@ export async function insertClienteRecord(
     cids_secundarios?: string[];
     beneficio_interesse?: BeneficioPrevidenciario | null;
     beneficios_avaliados?: BeneficioConcreto[];
+    possui_representante?: boolean;
+    representante_tipo?: RepresentanteTipo | null;
+    representante_nome?: string | null;
+    representante_vinculo?: string | null;
+    representante_cpf?: string | null;
+    govbr_situacao?: GovBrSituacao;
+    govbr_observacao?: string | null;
+    sem_indicador?: boolean;
     criado_por: string;
   }
 ): Promise<{ data: ClientePublicDTO | null; error: string | null; code?: string }> {

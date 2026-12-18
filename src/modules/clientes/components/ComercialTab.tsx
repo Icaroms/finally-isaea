@@ -4,19 +4,32 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_CONCRETOS,
+  buildWhatsAppUrl,
   calculateAgeFromIsoDate,
+  ETAPAS_DESFECHO,
   formatDurationMs,
   formatPhoneInput,
   getBeneficioShortLabel,
+  getEtapaDesfechoMeta,
+  getGovBrSituacaoLabel,
   getMesaLabel,
+  getPrioridadeLabel,
+  getPrioridadeNivel,
+  getPrioridadeSortRank,
+  getRepresentanteTipoLabel,
+  GOVBR_SITUACOES,
   MESAS_ATENDIMENTO,
   type BeneficioConcreto,
+  type EtapaDesfecho,
+  type GovBrSituacao,
   type MesaAtendimento,
 } from "@/shared/previdenciario";
 import {
   IconArrowRightLeft,
   IconLock,
   IconMessageSquare,
+  IconRotateCcw,
+  IconWhatsApp,
 } from "@/shared/ui/icons";
 import {
   Alert,
@@ -77,6 +90,7 @@ export function ComercialTab({
     "todas"
   );
   const [pullingId, setPullingId] = useState<string | null>(null);
+  const [returningId, setReturningId] = useState<string | null>(null);
   const [pullOpenId, setPullOpenId] = useState<string | null>(null);
   const [pullAtendenteId, setPullAtendenteId] = useState<string>("");
   const [showAtendidos, setShowAtendidos] = useState(false);
@@ -92,6 +106,10 @@ export function ComercialTab({
   const [finishTarget, setFinishTarget] = useState<AtendimentoDiaDTO | null>(
     null
   );
+  const [etapaDesfecho, setEtapaDesfecho] = useState<EtapaDesfecho | "">("");
+  const [govbrSituacaoFinish, setGovbrSituacaoFinish] =
+    useState<GovBrSituacao>("nao_informado");
+  const [govbrObservacaoFinish, setGovbrObservacaoFinish] = useState("");
   const [resumo, setResumo] = useState("");
   const [encaminharMesa, setEncaminharMesa] = useState<string>("");
   const [beneficiosAvaliados, setBeneficiosAvaliados] = useState<
@@ -125,7 +143,16 @@ export function ComercialTab({
   }, [atendimentos, mesaFiltro]);
 
   const aguardando = useMemo(
-    () => filtered.filter((a) => a.status === "aguardando"),
+    () =>
+      filtered
+        .filter((a) => a.status === "aguardando")
+        .sort((a, b) => {
+          const rankDiff =
+            getPrioridadeSortRank(a.prioridades) -
+            getPrioridadeSortRank(b.prioridades);
+          if (rankDiff !== 0) return rankDiff;
+          return Date.parse(a.chegou_em) - Date.parse(b.chegou_em);
+        }),
     [filtered]
   );
   const emAtendimento = useMemo(
@@ -213,9 +240,43 @@ export function ComercialTab({
     }
   }
 
+  async function handleVoltarParaFila(item: AtendimentoDiaDTO) {
+    setReturningId(item.id);
+    setFeedback(null);
+    try {
+      const res = await fetchJsonSafe<{ error?: string }>(
+        `/api/atendimentos/${item.id}/voltar-fila`,
+        { method: "POST" }
+      );
+      if (!res.ok) {
+        setFeedback({
+          tone: "error",
+          text:
+            res.data?.error ??
+            "Não foi possível devolver o cliente para a fila.",
+        });
+        return;
+      }
+      setFeedback({
+        tone: "success",
+        text: `${item.cliente_nome} voltou para a fila de ${getMesaLabel(item.mesa_destino)}.`,
+      });
+      await onRefresh();
+    } finally {
+      setReturningId(null);
+    }
+  }
+
   async function handleFinalizar(e: FormEvent) {
     e.preventDefault();
     if (!finishTarget) return;
+    if (!etapaDesfecho) {
+      setFeedback({
+        tone: "warning",
+        text: "Selecione a etapa em que o atendimento parou antes de encerrar.",
+      });
+      return;
+    }
     setFinishing(true);
     setFeedback(null);
     try {
@@ -230,6 +291,9 @@ export function ComercialTab({
             beneficios_avaliados: beneficiosAvaliados,
             contrato_assinado: contratoAssinado ? true : null,
             procuracao_assinada: procuracaoAssinada ? true : null,
+            etapa_desfecho: etapaDesfecho,
+            govbr_situacao: govbrSituacaoFinish,
+            govbr_observacao: govbrObservacaoFinish.trim() || null,
           }),
         }
       );
@@ -266,6 +330,9 @@ export function ComercialTab({
         text: `Atendimento de ${finishTarget.cliente_nome} encerrado${encMsg}.${govWarning}`,
       });
       setFinishTarget(null);
+      setEtapaDesfecho("");
+      setGovbrSituacaoFinish("nao_informado");
+      setGovbrObservacaoFinish("");
       setResumo("");
       setEncaminharMesa("");
       setBeneficiosAvaliados([]);
@@ -478,11 +545,22 @@ export function ComercialTab({
                 const telFormatted = item.cliente_telefone
                   ? formatPhoneInput(item.cliente_telefone)
                   : null;
+                const waUrl = buildWhatsAppUrl(item.cliente_telefone);
+                const nivelPrio = getPrioridadeNivel(item.prioridades);
+                const ultimaEtapaMeta = getEtapaDesfechoMeta(
+                  item.ultima_etapa_cliente
+                );
 
                 return (
                   <div
                     key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                    className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm ${
+                      nivelPrio === "urgente"
+                        ? "border-l-4 border-l-red-500"
+                        : nivelPrio === "preferencial"
+                          ? "border-l-4 border-l-amber-500"
+                          : ""
+                    }`}
                   >
                     <div className="min-w-[260px] flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -521,7 +599,20 @@ export function ComercialTab({
                           <Badge tone="success">Contrato</Badge>
                         ) : null}
                         {item.cliente_procuracao_assinada ? (
-                          <Badge tone="success">Procuracao</Badge>
+                          <Badge tone="success">Procuração</Badge>
+                        ) : null}
+                        {(item.prioridades ?? []).slice(0, 2).map((p) => (
+                          <Badge
+                            key={p}
+                            tone={nivelPrio === "urgente" ? "danger" : "warning"}
+                          >
+                            {getPrioridadeLabel(p)}
+                          </Badge>
+                        ))}
+                        {ultimaEtapaMeta ? (
+                          <Badge tone={ultimaEtapaMeta.tone}>
+                            Última etapa: {ultimaEtapaMeta.shortLabel}
+                          </Badge>
                         ) : null}
                       </div>
 
@@ -585,7 +676,11 @@ export function ComercialTab({
                                   }
                                   className="text-[var(--brand-text)] hover:underline"
                                 >
-                                  + Cadastrar
+                                  {item.govbr_situacao &&
+                                  item.govbr_situacao !== "nao_informado" &&
+                                  item.govbr_situacao !== "senha_informada"
+                                    ? getGovBrSituacaoLabel(item.govbr_situacao)
+                                    : "+ Cadastrar"}
                                 </button>
                               )
                             ) : (
@@ -612,6 +707,18 @@ export function ComercialTab({
                             >
                               {telFormatted}
                             </button>
+                            {waUrl ? (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Abrir conversa no WhatsApp"
+                                aria-label={`Abrir WhatsApp de ${item.cliente_nome}`}
+                                className="inline-flex items-center text-emerald-500 transition hover:text-emerald-400"
+                              >
+                                <IconWhatsApp className="h-3.5 w-3.5" />
+                              </a>
+                            ) : null}
                             {copiedKey === telKey ? (
                               <span
                                 role="status"
@@ -624,6 +731,14 @@ export function ComercialTab({
                         ) : null}
                         {item.cliente_indicador_nome ? (
                           <span>Ind.: {item.cliente_indicador_nome}</span>
+                        ) : null}
+                        {item.possui_representante && item.representante_nome ? (
+                          <span>
+                            {getRepresentanteTipoLabel(item.representante_tipo)}:{" "}
+                            <strong className="text-[var(--text-primary)]">
+                              {item.representante_nome}
+                            </strong>
+                          </span>
                         ) : null}
                         <span>
                           {getMesaLabel(item.mesa_destino)} · Atendente:{" "}
@@ -675,9 +790,27 @@ export function ComercialTab({
                       </Button>
                       <Button
                         type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={returningId === item.id}
+                        title="Devolver cliente para a fila de espera"
+                        onClick={() => void handleVoltarParaFila(item)}
+                      >
+                        <IconRotateCcw className="h-3.5 w-3.5" />
+                        {returningId === item.id
+                          ? "Devolvendo..."
+                          : "Voltar para a fila"}
+                      </Button>
+                      <Button
+                        type="button"
                         size="sm"
                         onClick={() => {
                           setFinishTarget(item);
+                          setEtapaDesfecho("");
+                          setGovbrSituacaoFinish(
+                            item.govbr_situacao ?? "nao_informado"
+                          );
+                          setGovbrObservacaoFinish(item.govbr_observacao ?? "");
                           setResumo("");
                           setEncaminharMesa("");
                           setSenhaGovFinish("");
@@ -741,9 +874,23 @@ export function ComercialTab({
                 const telFormatted = item.cliente_telefone
                   ? formatPhoneInput(item.cliente_telefone)
                   : null;
+                const waUrl = buildWhatsAppUrl(item.cliente_telefone);
+                const nivelPrio = getPrioridadeNivel(item.prioridades);
+                const ultimaEtapaMeta = getEtapaDesfechoMeta(
+                  item.ultima_etapa_cliente
+                );
 
                 return (
-                  <div key={item.id} className="px-4 py-3">
+                  <div
+                    key={item.id}
+                    className={`px-4 py-3 ${
+                      nivelPrio === "urgente"
+                        ? "border-l-4 border-l-red-500"
+                        : nivelPrio === "preferencial"
+                          ? "border-l-4 border-l-amber-500"
+                          : ""
+                    }`}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
                       <div className="min-w-[260px] flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -796,6 +943,21 @@ export function ComercialTab({
                               {item.atendente_alvo_cargo
                                 ? ` (${item.atendente_alvo_cargo})`
                                 : ""}
+                            </Badge>
+                          ) : null}
+                          {(item.prioridades ?? []).slice(0, 2).map((p) => (
+                            <Badge
+                              key={p}
+                              tone={
+                                nivelPrio === "urgente" ? "danger" : "warning"
+                              }
+                            >
+                              {getPrioridadeLabel(p)}
+                            </Badge>
+                          ))}
+                          {ultimaEtapaMeta ? (
+                            <Badge tone={ultimaEtapaMeta.tone}>
+                              Última etapa: {ultimaEtapaMeta.shortLabel}
                             </Badge>
                           ) : null}
                         </div>
@@ -863,7 +1025,13 @@ export function ComercialTab({
                                     }
                                     className="text-[var(--brand-text)] hover:underline"
                                   >
-                                    + Cadastrar
+                                    {item.govbr_situacao &&
+                                    item.govbr_situacao !== "nao_informado" &&
+                                    item.govbr_situacao !== "senha_informada"
+                                      ? getGovBrSituacaoLabel(
+                                          item.govbr_situacao
+                                        )
+                                      : "+ Cadastrar"}
                                   </button>
                                 )
                               ) : (
@@ -890,6 +1058,18 @@ export function ComercialTab({
                               >
                                 {telFormatted}
                               </button>
+                              {waUrl ? (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Abrir conversa no WhatsApp"
+                                  aria-label={`Abrir WhatsApp de ${item.cliente_nome}`}
+                                  className="inline-flex items-center text-emerald-500 transition hover:text-emerald-400"
+                                >
+                                  <IconWhatsApp className="h-3.5 w-3.5" />
+                                </a>
+                              ) : null}
                               {copiedKey === telKey ? (
                                 <span
                                   role="status"
@@ -902,6 +1082,18 @@ export function ComercialTab({
                           ) : null}
                           {item.cliente_indicador_nome ? (
                             <span>Ind.: {item.cliente_indicador_nome}</span>
+                          ) : null}
+                          {item.possui_representante &&
+                          item.representante_nome ? (
+                            <span>
+                              {getRepresentanteTipoLabel(
+                                item.representante_tipo
+                              )}
+                              :{" "}
+                              <strong className="text-[var(--text-primary)]">
+                                {item.representante_nome}
+                              </strong>
+                            </span>
                           ) : null}
                         </div>
                       </div>
@@ -1143,12 +1335,23 @@ export function ComercialTab({
                           <p className="font-semibold text-[var(--text-primary)]">
                             {item.cliente_nome}
                           </p>
-                          <Badge tone="success">Concluido</Badge>
+                          <Badge tone="success">Concluído</Badge>
+                          {item.etapa_desfecho ? (
+                            <Badge
+                              tone={
+                                getEtapaDesfechoMeta(item.etapa_desfecho)
+                                  ?.tone ?? "neutral"
+                              }
+                            >
+                              {getEtapaDesfechoMeta(item.etapa_desfecho)
+                                ?.shortLabel ?? item.etapa_desfecho}
+                            </Badge>
+                          ) : null}
                           {item.cliente_contrato_assinado ? (
                             <Badge tone="success">Contrato</Badge>
                           ) : null}
                           {item.cliente_procuracao_assinada ? (
-                            <Badge tone="success">Procuracao</Badge>
+                            <Badge tone="success">Procuração</Badge>
                           ) : null}
                         </div>
                         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
@@ -1207,8 +1410,30 @@ export function ComercialTab({
 
             <form onSubmit={handleFinalizar} className="mt-4 space-y-4">
               <div>
+                <FieldLabel htmlFor="finish-etapa">
+                  Etapa onde o atendimento parou *
+                </FieldLabel>
+                <Select
+                  id="finish-etapa"
+                  required
+                  value={etapaDesfecho}
+                  onChange={(e) =>
+                    setEtapaDesfecho(e.target.value as EtapaDesfecho | "")
+                  }
+                  className="mt-1"
+                >
+                  <option value="">Selecione a etapa / desfecho...</option>
+                  {ETAPAS_DESFECHO.map((etapa) => (
+                    <option key={etapa.value} value={etapa.value}>
+                      {etapa.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <div>
                 <FieldLabel>
-                  Beneficio(s) avaliado(s) para o cliente (selecione 1 ou mais)
+                  Benefício(s) avaliado(s) para o cliente (selecione 1 ou mais)
                 </FieldLabel>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {BENEFICIOS_CONCRETOS.map((b) => {
@@ -1265,20 +1490,58 @@ export function ComercialTab({
                 </div>
               </div>
 
-              <div>
-                <FieldLabel htmlFor="finish-gov-senha">
-                  Registrar / atualizar Senha Gov.br do cliente (opcional —
-                  requer MFA)
-                </FieldLabel>
-                <Input
-                  id="finish-gov-senha"
-                  type="password"
-                  autoComplete="new-password"
-                  value={senhaGovFinish}
-                  onChange={(e) => setSenhaGovFinish(e.target.value)}
-                  placeholder="Deixe em branco para nao alterar..."
-                  className="mt-1"
-                />
+              <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/30 p-3">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  Meu INSS / Gov.br (situação, observação e cofre)
+                </p>
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <FieldLabel htmlFor="finish-gov-sit">
+                      Situação do acesso
+                    </FieldLabel>
+                    <Select
+                      id="finish-gov-sit"
+                      value={govbrSituacaoFinish}
+                      onChange={(e) =>
+                        setGovbrSituacaoFinish(e.target.value as GovBrSituacao)
+                      }
+                      className="mt-1 text-xs"
+                    >
+                      {GOVBR_SITUACOES.map((sit) => (
+                        <option key={sit.value} value={sit.value}>
+                          {sit.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="finish-gov-obs">
+                      Observação de acesso
+                    </FieldLabel>
+                    <Input
+                      id="finish-gov-obs"
+                      value={govbrObservacaoFinish}
+                      onChange={(e) => setGovbrObservacaoFinish(e.target.value)}
+                      placeholder="Ex: SMS no celular da filha"
+                      className="mt-1 text-xs"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <FieldLabel htmlFor="finish-gov-senha">
+                    Registrar / atualizar Senha Gov.br no cofre (opcional —
+                    requer MFA)
+                  </FieldLabel>
+                  <Input
+                    id="finish-gov-senha"
+                    type="password"
+                    autoComplete="new-password"
+                    value={senhaGovFinish}
+                    onChange={(e) => setSenhaGovFinish(e.target.value)}
+                    placeholder="Deixe em branco para não alterar..."
+                    className="mt-1"
+                  />
+                </div>
               </div>
 
               <div>

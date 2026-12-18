@@ -1,9 +1,8 @@
 import type {
   ButtonHTMLAttributes,
-  InputHTMLAttributes,
+  ComponentProps,
   LabelHTMLAttributes,
   ReactNode,
-  SelectHTMLAttributes,
 } from "react";
 
 export function BrandLogo({
@@ -188,7 +187,7 @@ export function FieldLabel({
 export function Input({
   className = "",
   ...props
-}: InputHTMLAttributes<HTMLInputElement>) {
+}: ComponentProps<"input">) {
   return (
     <input
       {...props}
@@ -201,7 +200,7 @@ export function Select({
   className = "",
   children,
   ...props
-}: SelectHTMLAttributes<HTMLSelectElement>) {
+}: ComponentProps<"select">) {
   return (
     <select
       {...props}

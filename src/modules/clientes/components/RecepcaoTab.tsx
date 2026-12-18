@@ -1,26 +1,46 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { fetchJsonSafe } from "@/shared/fetch-json";
 import {
   BENEFICIOS_PREVIDENCIARIOS,
+  buildWhatsAppUrl,
   calculateAgeFromIsoDate,
   formatCpfInput,
   formatPhoneInput,
   getBeneficioShortLabel,
+  getEtapaDesfechoMeta,
+  getGovBrSituacaoLabel,
   getMesaLabel,
+  getPrioridadeLabel,
+  getPrioridadeNivel,
+  getPrioridadeSortRank,
+  getRepresentanteTipoLabel,
+  GOVBR_SITUACOES,
   isCadUnicoDesatualizado,
   MESAS_ATENDIMENTO,
   normalizeUpperName,
   parseCidsList,
+  PRIORIDADES_FILA,
+  REPRESENTANTE_TIPOS,
   suggestBeneficiosByBirthDate,
   type BeneficioPrevidenciario,
   type CadUnicoStatus,
+  type GovBrSituacao,
   type MesaAtendimento,
+  type PrioridadeFila,
+  type RepresentanteTipo,
   type TelefoneAdicional,
   type TelefoneTipo,
 } from "@/shared/previdenciario";
-import { IconMessageSquare } from "@/shared/ui/icons";
+import {
+  IconFlag,
+  IconKey,
+  IconMessageSquare,
+  IconStar,
+  IconUserCheck,
+  IconWhatsApp,
+} from "@/shared/ui/icons";
 import { RichMessageEditor } from "@/modules/clientes/components/RichMessageBox";
 import { LiveTimer } from "@/modules/clientes/components/LiveTimer";
 import type { DrawerTab } from "@/modules/clientes/components/ClientDossierDrawer";
@@ -36,7 +56,7 @@ import {
 import { FloatingToast } from "@/shared/ui/Toast";
 import type { AtendimentoDiaDTO } from "@/modules/atendimentos/repository";
 import type { IndicadorDTO } from "@/modules/indicadores/repository";
-import type { ClientePublicDTO } from "@/modules/clientes/repository";
+import type { CarteiraClienteDTO } from "@/modules/clientes/repository";
 
 interface RecepcaoTabProps {
   atendimentos: AtendimentoDiaDTO[];
@@ -62,12 +82,13 @@ export function RecepcaoTab({
   // Busca rapida (cliente ja cadastrado)
   const [searchTerm, setSearchTerm] = useState("");
   const [searching, setSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<ClientePublicDTO[]>([]);
+  const [searchResults, setSearchResults] = useState<CarteiraClienteDTO[]>([]);
   const [searchTouched, setSearchTouched] = useState(false);
   const [selectedExisting, setSelectedExisting] =
-    useState<ClientePublicDTO | null>(null);
+    useState<CarteiraClienteDTO | null>(null);
   const [quickMesa, setQuickMesa] = useState<MesaAtendimento>("consultor");
   const [quickBeneficio, setQuickBeneficio] = useState<string>("avaliar");
+  const [quickPrioridades, setQuickPrioridades] = useState<PrioridadeFila[]>([]);
   const [quickObs, setQuickObs] = useState("");
   const [checkingIn, setCheckingIn] = useState(false);
 
@@ -75,7 +96,18 @@ export function RecepcaoTab({
   const [showNewForm, setShowNewForm] = useState(false);
   const [nome, setNome] = useState("");
   const [cpf, setCpf] = useState("");
+  const [duplicateCliente, setDuplicateCliente] =
+    useState<CarteiraClienteDTO | null>(null);
   const [dataNascimento, setDataNascimento] = useState("");
+  const [possuiRepresentante, setPossuiRepresentante] = useState(false);
+  const [representanteTipo, setRepresentanteTipo] =
+    useState<RepresentanteTipo>("representante_legal");
+  const [representanteNome, setRepresentanteNome] = useState("");
+  const [representanteVinculo, setRepresentanteVinculo] = useState("");
+  const [representanteCpf, setRepresentanteCpf] = useState("");
+  const [govbrSituacao, setGovbrSituacao] =
+    useState<GovBrSituacao>("nao_informado");
+  const [govbrObservacao, setGovbrObservacao] = useState("");
   const [telefone, setTelefone] = useState("");
   const [telefoneTipo, setTelefoneTipo] = useState<TelefoneTipo>("titular");
   const [telefonesAdicionais, setTelefonesAdicionais] = useState<
@@ -91,6 +123,7 @@ export function RecepcaoTab({
   const [indicadorId, setIndicadorId] = useState("");
   const [indicadorAvulso, setIndicadorAvulso] = useState("");
   const [novoIndicadorNome, setNovoIndicadorNome] = useState("");
+  const [novoIndicadorEngajado, setNovoIndicadorEngajado] = useState(true);
   const [criandoIndicador, setCriandoIndicador] = useState(false);
   const [showNovoIndicador, setShowNovoIndicador] = useState(false);
   const [cidPrincipal, setCidPrincipal] = useState("");
@@ -98,8 +131,14 @@ export function RecepcaoTab({
   const [mesaDestino, setMesaDestino] = useState<
     MesaAtendimento | "apenas_registrar"
   >("consultor");
+  const [newPrioridades, setNewPrioridades] = useState<PrioridadeFila[]>([]);
   const [observacaoRecepcao, setObservacaoRecepcao] = useState("");
   const [submittingNew, setSubmittingNew] = useState(false);
+  const [fieldErrorKey, setFieldErrorKey] = useState<string | null>(null);
+
+  const nomeInputRef = useRef<HTMLInputElement | null>(null);
+  const cpfInputRef = useRef<HTMLInputElement | null>(null);
+  const repNomeInputRef = useRef<HTMLInputElement | null>(null);
 
   // Feedback e cancelamento
   const [feedback, setFeedback] = useState<{
@@ -116,11 +155,13 @@ export function RecepcaoTab({
   const [canceling, setCanceling] = useState(false);
 
   // Cache local de clientes para busca instantanea (0ms) na Recepcao
-  const [cachedClientes, setCachedClientes] = useState<ClientePublicDTO[]>([]);
+  const [cachedClientes, setCachedClientes] = useState<CarteiraClienteDTO[]>(
+    []
+  );
 
   useEffect(() => {
     let active = true;
-    void fetchJsonSafe<{ clientes?: ClientePublicDTO[] }>(
+    void fetchJsonSafe<{ clientes?: CarteiraClienteDTO[] }>(
       "/api/clientes/carteira?limit=200",
       { cache: "no-store" }
     ).then((res) => {
@@ -133,6 +174,25 @@ export function RecepcaoTab({
       active = false;
     };
   }, []);
+
+  // Verifica CPF duplicado automaticamente ao completar 11 digitos no cadastro
+  useEffect(() => {
+    const digits = cpf.replace(/\D/g, "");
+    if (!showNewForm || digits.length !== 11) {
+      return;
+    }
+    const controller = new AbortController();
+    const qs = new URLSearchParams({ q: digits, limit: "3" });
+    void fetchJsonSafe<{ clientes?: CarteiraClienteDTO[] }>(
+      `/api/clientes/carteira?${qs.toString()}`,
+      { cache: "no-store", signal: controller.signal }
+    ).then((res) => {
+      if (controller.signal.aborted) return;
+      const found = res.ok ? res.data?.clientes?.[0] ?? null : null;
+      setDuplicateCliente(found);
+    });
+    return () => controller.abort();
+  }, [cpf, showNewForm]);
 
   useEffect(() => {
     if (!cancelTarget) return;
@@ -156,7 +216,7 @@ export function RecepcaoTab({
     const controller = new AbortController();
     const qs = new URLSearchParams({ q: term, limit: "10" });
     void fetchJsonSafe<{
-      clientes?: ClientePublicDTO[];
+      clientes?: CarteiraClienteDTO[];
       error?: string;
     }>(`/api/clientes/carteira?${qs.toString()}`, {
       cache: "no-store",
@@ -178,6 +238,27 @@ export function RecepcaoTab({
     [dataNascimento]
   );
 
+  function handleDataNascimentoChange(nextDate: string) {
+    setDataNascimento(nextDate);
+    const idade = calculateAgeFromIsoDate(nextDate);
+    if (idade === null) return;
+    if (idade < 18) {
+      setPossuiRepresentante(true);
+      setRepresentanteTipo("representante_legal");
+    } else if (idade >= 60) {
+      setNewPrioridades((prev) =>
+        prev.includes("preferencial_60_mais")
+          ? prev
+          : [...prev, "preferencial_60_mais"]
+      );
+    }
+  }
+
+  const indicadoresEngajados = useMemo(
+    () => indicadores.filter((ind) => ind.engajado),
+    [indicadores]
+  );
+
   const cadUnicoStatus: CadUnicoStatus = cadUnicoNaoTem
     ? "nao_possui"
     : cadUnicoNaoSabeData
@@ -192,9 +273,64 @@ export function RecepcaoTab({
   );
 
   const aguardando = useMemo(
-    () => atendimentos.filter((a) => a.status === "aguardando"),
+    () =>
+      atendimentos
+        .filter((a) => a.status === "aguardando")
+        .sort((a, b) => {
+          const rankDiff =
+            getPrioridadeSortRank(a.prioridades) -
+            getPrioridadeSortRank(b.prioridades);
+          if (rankDiff !== 0) return rankDiff;
+          return Date.parse(a.chegou_em) - Date.parse(b.chegou_em);
+        }),
     [atendimentos]
   );
+
+  function selectClientForQuickCheckin(item: CarteiraClienteDTO) {
+    setSelectedExisting(item);
+    const evaluated = item.beneficios_avaliados?.find(
+      (b) => b && (b as string) !== "avaliar"
+    );
+    const fallback =
+      item.beneficio_interesse && item.beneficio_interesse !== "avaliar"
+        ? item.beneficio_interesse
+        : "avaliar";
+    setQuickBeneficio(evaluated ?? fallback);
+    const idade = calculateAgeFromIsoDate(item.data_nascimento);
+    setQuickPrioridades(
+      idade !== null && idade >= 60 ? ["preferencial_60_mais"] : []
+    );
+  }
+
+  function togglePriority(
+    current: PrioridadeFila[],
+    value: PrioridadeFila,
+    setter: (next: PrioridadeFila[]) => void
+  ) {
+    if (current.includes(value)) {
+      setter(current.filter((p) => p !== value));
+    } else {
+      setter([...current, value]);
+    }
+  }
+
+  function openNewFormPrefilled(term?: string) {
+    const clean = (term ?? "").trim();
+    const digits = clean.replace(/\D/g, "");
+    if (clean) {
+      if (digits.length >= 6 && digits.length === clean.replace(/[\s.-]/g, "").length) {
+        setCpf(formatCpfInput(digits));
+      } else {
+        setNome(clean.toLocaleUpperCase("pt-BR"));
+      }
+    }
+    setSelectedExisting(null);
+    setShowNewForm(true);
+    setTimeout(() => {
+      nomeInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      nomeInputRef.current?.focus();
+    }, 80);
+  }
 
   async function handleSearchExisting(e: FormEvent) {
     e.preventDefault();
@@ -209,7 +345,7 @@ export function RecepcaoTab({
     try {
       const qs = new URLSearchParams({ q: searchTerm.trim(), limit: "15" });
       const res = await fetchJsonSafe<{
-        clientes?: ClientePublicDTO[];
+        clientes?: CarteiraClienteDTO[];
         error?: string;
       }>(`/api/clientes/carteira?${qs.toString()}`, { cache: "no-store" });
       if (!res.ok) {
@@ -241,6 +377,7 @@ export function RecepcaoTab({
           beneficio_foco:
             quickBeneficio || selectedExisting.beneficio_interesse || null,
           observacao_recepcao: quickObs.trim() || null,
+          prioridades: quickPrioridades,
         }),
       });
 
@@ -258,6 +395,7 @@ export function RecepcaoTab({
       });
       setSelectedExisting(null);
       setQuickObs("");
+      setQuickPrioridades([]);
       setQuickBeneficio("avaliar");
       setSearchTerm("");
       setSearchResults([]);
@@ -285,7 +423,10 @@ export function RecepcaoTab({
       }>("/api/indicadores", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nome: novoIndicadorNome.trim() }),
+        body: JSON.stringify({
+          nome: novoIndicadorNome.trim(),
+          engajado: novoIndicadorEngajado,
+        }),
       });
 
       if (!res.ok || !res.data?.indicador) {
@@ -312,13 +453,49 @@ export function RecepcaoTab({
 
   async function handleCreateClienteAndCheckin(e: FormEvent) {
     e.preventDefault();
-    setSubmittingNew(true);
+    setFieldErrorKey(null);
     setFeedback(null);
+
+    if (nome.trim().length < 3) {
+      setFieldErrorKey("nome");
+      setFeedback({
+        tone: "error",
+        text: "Informe o nome completo do cliente (mínimo 3 caracteres).",
+      });
+      nomeInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      nomeInputRef.current?.focus();
+      return;
+    }
+
+    if (cpf.replace(/\D/g, "").length !== 11) {
+      setFieldErrorKey("cpf");
+      setFeedback({
+        tone: "error",
+        text: "Informe os 11 dígitos do CPF do cliente.",
+      });
+      cpfInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      cpfInputRef.current?.focus();
+      return;
+    }
+
+    if (possuiRepresentante && representanteNome.trim().length < 3) {
+      setFieldErrorKey("representante_nome");
+      setFeedback({
+        tone: "error",
+        text: "Informe o nome do Representante Legal ou Curador.",
+      });
+      repNomeInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      repNomeInputRef.current?.focus();
+      return;
+    }
+
+    setSubmittingNew(true);
 
     try {
       const cidsSecundarios = parseCidsList(cidsSecundariosRaw);
       const createRes = await fetchJsonSafe<{
-        cliente?: ClientePublicDTO;
+        cliente?: CarteiraClienteDTO;
+        code?: string;
         error?: string;
       }>("/api/clientes", {
         method: "POST",
@@ -335,25 +512,53 @@ export function RecepcaoTab({
           cadunico_status: cadUnicoStatus,
           cadunico_ultima_atualizacao:
             cadUnicoStatus === "possui" ? cadUnicoData || null : null,
+          sem_indicador: indicadorModo === "nenhum",
           indicador_id: indicadorModo === "fixo" ? indicadorId || null : null,
           indicador_avulso:
             indicadorModo === "avulso" ? indicadorAvulso.trim() || null : null,
           cid_principal: cidPrincipal.trim() || null,
           cids_secundarios: cidsSecundarios,
           beneficio_interesse: (beneficio || "avaliar") as BeneficioPrevidenciario,
+          possui_representante: possuiRepresentante,
+          representante_tipo: possuiRepresentante ? representanteTipo : null,
+          representante_nome: possuiRepresentante
+            ? normalizeUpperName(representanteNome)
+            : null,
+          representante_vinculo: possuiRepresentante
+            ? representanteVinculo.trim() || null
+            : null,
+          representante_cpf:
+            possuiRepresentante && representanteCpf.replace(/\D/g, "").length > 0
+              ? representanteCpf
+              : null,
+          govbr_situacao: govbrSituacao,
+          govbr_observacao: govbrObservacao.trim() || null,
         }),
       });
 
       if (!createRes.ok || !createRes.data?.cliente) {
+        if (createRes.status === 409) {
+          const digits = cpf.replace(/\D/g, "");
+          const lookup = await fetchJsonSafe<{ clientes?: CarteiraClienteDTO[] }>(
+            `/api/clientes/carteira?q=${digits}&limit=3`,
+            { cache: "no-store" }
+          );
+          if (lookup.ok && lookup.data?.clientes?.[0]) {
+            setDuplicateCliente(lookup.data.clientes[0]);
+          }
+          setFieldErrorKey("cpf");
+          cpfInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
         setFeedback({
           tone: "error",
           text:
-            createRes.data?.error ?? "Nao foi possivel cadastrar o cliente.",
+            createRes.data?.error ?? "Não foi possível cadastrar o cliente.",
         });
         return;
       }
 
       const created = createRes.data.cliente;
+      setCachedClientes((prev) => [created, ...prev]);
 
       if (mesaDestino === "apenas_registrar") {
         setFeedback({
@@ -371,6 +576,7 @@ export function RecepcaoTab({
               mesa_destino: mesaDestino,
               beneficio_foco: (beneficio || null) as BeneficioPrevidenciario | null,
               observacao_recepcao: observacaoRecepcao.trim() || null,
+              prioridades: newPrioridades,
             }),
           }
         );
@@ -390,7 +596,15 @@ export function RecepcaoTab({
       }
       setNome("");
       setCpf("");
+      setDuplicateCliente(null);
       setDataNascimento("");
+      setPossuiRepresentante(false);
+      setRepresentanteTipo("representante_legal");
+      setRepresentanteNome("");
+      setRepresentanteVinculo("");
+      setRepresentanteCpf("");
+      setGovbrSituacao("nao_informado");
+      setGovbrObservacao("");
       setTelefone("");
       setTelefoneTipo("titular");
       setTelefonesAdicionais([]);
@@ -403,6 +617,7 @@ export function RecepcaoTab({
       setIndicadorAvulso("");
       setCidPrincipal("");
       setCidsSecundariosRaw("");
+      setNewPrioridades([]);
       setObservacaoRecepcao("");
       setShowNewForm(false);
       await onRefreshAtendimentos();
@@ -504,11 +719,10 @@ export function RecepcaoTab({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  1. Buscar cliente ja cadastrado
+                  1. Buscar cliente já cadastrado
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Busque por nome ou CPF completo (11 digitos) para check-in em
-                  1 clique.
+                  Busque por nome, CPF completo, telefone ou nome/CPF do representante para check-in em 1 clique.
                 </p>
               </div>
               <Button
@@ -546,6 +760,9 @@ export function RecepcaoTab({
                           const nomeMatch = cl.nome_completo
                             .toLocaleLowerCase("pt-BR")
                             .includes(termLower);
+                          const repMatch = (cl.representante_nome ?? "")
+                            .toLocaleLowerCase("pt-BR")
+                            .includes(termLower);
                           const telDigits = (cl.telefone ?? "").replace(
                             /\D/g,
                             ""
@@ -553,8 +770,12 @@ export function RecepcaoTab({
                           const telMatch =
                             termDigits.length >= 3 &&
                             telDigits.includes(termDigits);
-                          const cpfMaskMatch = cl.cpf_mascarado.includes(term);
-                          return nomeMatch || telMatch || cpfMaskMatch;
+                          const cpfMaskMatch =
+                            cl.cpf_mascarado.includes(term) ||
+                            (cl.representante_cpf_mascarado ?? "").includes(
+                              term
+                            );
+                          return nomeMatch || repMatch || telMatch || cpfMaskMatch;
                         })
                         .slice(0, 12)
                     );
@@ -576,10 +797,10 @@ export function RecepcaoTab({
                     <span>Nenhum cliente encontrado para esta busca.</span>
                     <button
                       type="button"
-                      onClick={() => setShowNewForm(true)}
+                      onClick={() => openNewFormPrefilled(searchTerm)}
                       className="font-semibold text-[var(--brand-text)] hover:underline"
                     >
-                      Cadastrar novo cliente
+                      Cadastrar novo cliente com &ldquo;{searchTerm.trim()}&rdquo;
                     </button>
                   </div>
                 ) : (
@@ -594,30 +815,38 @@ export function RecepcaoTab({
                           }`}
                         >
                           <div>
-                            <p className="font-semibold text-[var(--text-primary)]">
-                              {item.nome_completo}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="font-semibold text-[var(--text-primary)]">
+                                {item.nome_completo}
+                              </p>
+                              {item.ultima_etapa_desfecho ? (
+                                <Badge
+                                  tone={
+                                    getEtapaDesfechoMeta(
+                                      item.ultima_etapa_desfecho
+                                    )?.tone ?? "neutral"
+                                  }
+                                >
+                                  Última etapa:{" "}
+                                  {getEtapaDesfechoMeta(
+                                    item.ultima_etapa_desfecho
+                                  )?.shortLabel ?? item.ultima_etapa_desfecho}
+                                </Badge>
+                              ) : null}
+                            </div>
                             <p className="text-[var(--text-muted)]">
                               CPF: {item.cpf_mascarado}
                               {item.telefone ? ` · Tel: ${item.telefone}` : ""}
+                              {item.representante_nome
+                                ? ` · ${getRepresentanteTipoLabel(item.representante_tipo)}: ${item.representante_nome}`
+                                : ""}
                             </p>
                           </div>
                           <Button
                             type="button"
                             size="sm"
                             variant={isSelected ? "primary" : "secondary"}
-                            onClick={() => {
-                              setSelectedExisting(item);
-                              const evaluated = item.beneficios_avaliados?.find(
-                                (b) => b && (b as string) !== "avaliar"
-                              );
-                              const fallback =
-                                item.beneficio_interesse &&
-                                item.beneficio_interesse !== "avaliar"
-                                  ? item.beneficio_interesse
-                                  : "avaliar";
-                              setQuickBeneficio(evaluated ?? fallback);
-                            }}
+                            onClick={() => selectClientForQuickCheckin(item)}
                           >
                             {isSelected ? "Selecionado" : "Colocar na fila"}
                           </Button>
@@ -634,10 +863,34 @@ export function RecepcaoTab({
                 onSubmit={handleQuickCheckin}
                 className="mt-4 space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-muted)]/60 p-4"
               >
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold text-[var(--text-primary)]">
-                    Check-in rapido: {selectedExisting.nome_completo}
-                  </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      Check-in rápido: {selectedExisting.nome_completo}
+                    </p>
+                    {selectedExisting.ultima_etapa_desfecho ? (
+                      <Badge
+                        tone={
+                          getEtapaDesfechoMeta(
+                            selectedExisting.ultima_etapa_desfecho
+                          )?.tone ?? "neutral"
+                        }
+                      >
+                        Última etapa:{" "}
+                        {getEtapaDesfechoMeta(
+                          selectedExisting.ultima_etapa_desfecho
+                        )?.shortLabel ?? selectedExisting.ultima_etapa_desfecho}
+                      </Badge>
+                    ) : null}
+                    {selectedExisting.govbr_situacao &&
+                    selectedExisting.govbr_situacao !== "nao_informado" &&
+                    selectedExisting.govbr_situacao !== "senha_informada" ? (
+                      <Badge tone="warning">
+                        Gov.br:{" "}
+                        {getGovBrSituacaoLabel(selectedExisting.govbr_situacao)}
+                      </Badge>
+                    ) : null}
+                  </div>
                   <button
                     type="button"
                     onClick={() => setSelectedExisting(null)}
@@ -645,6 +898,54 @@ export function RecepcaoTab({
                   >
                     Cancelar
                   </button>
+                </div>
+                {selectedExisting.possui_representante &&
+                selectedExisting.representante_nome ? (
+                  <p className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                    <IconUserCheck className="h-3.5 w-3.5 text-[var(--brand-text)]" />
+                    <span>
+                      {getRepresentanteTipoLabel(
+                        selectedExisting.representante_tipo
+                      )}
+                      : <strong>{selectedExisting.representante_nome}</strong>
+                      {selectedExisting.representante_vinculo
+                        ? ` (${selectedExisting.representante_vinculo})`
+                        : ""}
+                    </span>
+                  </p>
+                ) : null}
+                <div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                    <IconFlag className="h-3.5 w-3.5" />
+                    <span>Prioridade e manejo (opcional — vazio = Normal)</span>
+                  </span>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {PRIORIDADES_FILA.map((p) => {
+                      const active = quickPrioridades.includes(p.value);
+                      return (
+                        <button
+                          key={p.value}
+                          type="button"
+                          onClick={() =>
+                            togglePriority(
+                              quickPrioridades,
+                              p.value,
+                              setQuickPrioridades
+                            )
+                          }
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                            active
+                              ? p.nivel === "urgente"
+                                ? "border-red-500 bg-red-600 text-white"
+                                : "border-amber-500 bg-amber-600 text-white"
+                              : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
@@ -727,28 +1028,46 @@ export function RecepcaoTab({
                       Nome completo *
                     </FieldLabel>
                     <Input
+                      ref={nomeInputRef}
                       id="novo-nome"
                       required
                       value={nome}
-                      onChange={(e) =>
-                        setNome(e.target.value.toLocaleUpperCase("pt-BR"))
-                      }
+                      onChange={(e) => {
+                        setNome(e.target.value.toLocaleUpperCase("pt-BR"));
+                        if (fieldErrorKey === "nome") setFieldErrorKey(null);
+                      }}
                       placeholder="EX: MARIA APARECIDA DOS SANTOS"
-                      className="mt-1 uppercase"
+                      className={`mt-1 uppercase ${
+                        fieldErrorKey === "nome"
+                          ? "border-red-500 ring-2 ring-red-500/20"
+                          : ""
+                      }`}
                     />
                   </div>
 
                   <div>
                     <FieldLabel htmlFor="novo-cpf">CPF *</FieldLabel>
                     <Input
+                      ref={cpfInputRef}
                       id="novo-cpf"
                       required
                       inputMode="numeric"
                       maxLength={14}
                       value={cpf}
-                      onChange={(e) => setCpf(formatCpfInput(e.target.value))}
+                      onChange={(e) => {
+                        const formatted = formatCpfInput(e.target.value);
+                        setCpf(formatted);
+                        if (formatted.replace(/\D/g, "").length !== 11) {
+                          setDuplicateCliente(null);
+                        }
+                        if (fieldErrorKey === "cpf") setFieldErrorKey(null);
+                      }}
                       placeholder="000.000.000-00"
-                      className="mt-1 font-mono"
+                      className={`mt-1 font-mono ${
+                        fieldErrorKey === "cpf"
+                          ? "border-red-500 ring-2 ring-red-500/20"
+                          : ""
+                      }`}
                     />
                   </div>
 
@@ -760,11 +1079,67 @@ export function RecepcaoTab({
                       id="novo-nasc"
                       type="date"
                       value={dataNascimento}
-                      onChange={(e) => setDataNascimento(e.target.value)}
+                      onChange={(e) =>
+                        handleDataNascimentoChange(e.target.value)
+                      }
                       className="mt-1"
                     />
                   </div>
                 </div>
+
+                {duplicateCliente ? (
+                  <Alert tone="warning" className="text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold">
+                          CPF já cadastrado: {duplicateCliente.nome_completo}
+                        </p>
+                        <p className="mt-0.5 opacity-90">
+                          Evite duplicidade usando os atalhos diretos ao lado.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            setShowNewForm(false);
+                            setDuplicateCliente(null);
+                            selectClientForQuickCheckin(duplicateCliente);
+                          }}
+                        >
+                          Colocar na fila agora
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            onOpenClientDrawer(duplicateCliente.id, "ficha")
+                          }
+                        >
+                          Abrir Registros
+                        </Button>
+                      </div>
+                    </div>
+                  </Alert>
+                ) : null}
+
+                {sugestaoIdade.idade !== null && sugestaoIdade.idade < 18 ? (
+                  <Alert tone="info" className="text-xs">
+                    Cliente menor de 18 anos ({sugestaoIdade.idade} anos). O
+                    bloco de <strong>Representante Legal</strong> abaixo foi
+                    ativado automaticamente.
+                  </Alert>
+                ) : null}
+
+                {sugestaoIdade.idade !== null && sugestaoIdade.idade >= 60 ? (
+                  <Alert tone="info" className="text-xs">
+                    Cliente com {sugestaoIdade.idade} anos — prioridade{" "}
+                    <strong>60+ Preferencial</strong> pré-selecionada para a
+                    fila (você pode ajustar abaixo).
+                  </Alert>
+                ) : null}
 
                 {sugestaoIdade.idade !== null ? (
                   <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--brand-soft)]/60 p-3">
@@ -1028,6 +1403,189 @@ export function RecepcaoTab({
                   </Alert>
                 ) : null}
 
+                {/* Representante Legal ou Curador (opcional; abre automaticamente para menores de 18) */}
+                <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] p-3">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
+                    <input
+                      type="checkbox"
+                      checked={possuiRepresentante}
+                      onChange={(e) =>
+                        setPossuiRepresentante(e.target.checked)
+                      }
+                      className="h-4 w-4 rounded border-[var(--border-strong)]"
+                    />
+                    <IconUserCheck className="h-4 w-4 text-[var(--brand-text)]" />
+                    <span>
+                      Cliente possui Representante Legal ou Curador (assinatura
+                      de contrato)
+                    </span>
+                  </label>
+
+                  {possuiRepresentante ? (
+                    <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                      <div>
+                        <FieldLabel htmlFor="novo-rep-tipo">
+                          Tipo de vínculo
+                        </FieldLabel>
+                        <Select
+                          id="novo-rep-tipo"
+                          value={representanteTipo}
+                          onChange={(e) =>
+                            setRepresentanteTipo(
+                              e.target.value as RepresentanteTipo
+                            )
+                          }
+                          className="mt-1"
+                        >
+                          {REPRESENTANTE_TIPOS.map((rt) => (
+                            <option key={rt.value} value={rt.value}>
+                              {rt.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <div>
+                        <FieldLabel htmlFor="novo-rep-vinculo">
+                          Parentesco / Vínculo (opcional)
+                        </FieldLabel>
+                        <Input
+                          id="novo-rep-vinculo"
+                          value={representanteVinculo}
+                          onChange={(e) =>
+                            setRepresentanteVinculo(e.target.value)
+                          }
+                          placeholder="Ex: Mãe, Pai, Filho, Cônjuge"
+                          className="mt-1"
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel htmlFor="novo-rep-nome">
+                          Nome do Representante / Curador *
+                        </FieldLabel>
+                        <Input
+                          ref={repNomeInputRef}
+                          id="novo-rep-nome"
+                          required={possuiRepresentante}
+                          value={representanteNome}
+                          onChange={(e) => {
+                            setRepresentanteNome(
+                              e.target.value.toLocaleUpperCase("pt-BR")
+                            );
+                            if (fieldErrorKey === "representante_nome") {
+                              setFieldErrorKey(null);
+                            }
+                          }}
+                          placeholder="NOME COMPLETO DO REPRESENTANTE"
+                          className={`mt-1 uppercase ${
+                            fieldErrorKey === "representante_nome"
+                              ? "border-red-500 ring-2 ring-red-500/20"
+                              : ""
+                          }`}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel htmlFor="novo-rep-cpf">
+                          CPF do Representante (opcional — protegido por MFA)
+                        </FieldLabel>
+                        <Input
+                          id="novo-rep-cpf"
+                          inputMode="numeric"
+                          maxLength={14}
+                          value={representanteCpf}
+                          onChange={(e) =>
+                            setRepresentanteCpf(formatCpfInput(e.target.value))
+                          }
+                          placeholder="000.000.000-00"
+                          className="mt-1 font-mono"
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* Situacao do Meu INSS / Gov.br (bloco recolhivel — sem senha na recepcao) */}
+                <details className="rounded-lg border border-[var(--border-subtle)] p-3">
+                  <summary className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
+                    <IconKey className="h-3.5 w-3.5 text-[var(--brand-text)]" />
+                    <span>
+                      Acesso Meu INSS / Gov.br (situação e observação — opcional)
+                    </span>
+                  </summary>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <FieldLabel htmlFor="novo-gov-sit">
+                        Situação do acesso Gov.br
+                      </FieldLabel>
+                      <Select
+                        id="novo-gov-sit"
+                        value={govbrSituacao}
+                        onChange={(e) =>
+                          setGovbrSituacao(e.target.value as GovBrSituacao)
+                        }
+                        className="mt-1"
+                      >
+                        {GOVBR_SITUACOES.map((sit) => (
+                          <option key={sit.value} value={sit.value}>
+                            {sit.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="novo-gov-obs">
+                        Observação de acesso (não digite senhas aqui)
+                      </FieldLabel>
+                      <Input
+                        id="novo-gov-obs"
+                        value={govbrObservacao}
+                        onChange={(e) => setGovbrObservacao(e.target.value)}
+                        placeholder="Ex: Código SMS vai para o celular da filha"
+                        className="mt-1"
+                      />
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+                    Por segurança (LGPD), a senha Gov.br deve ser cadastrada
+                    apenas no cofre criptografado em Registros (com MFA).
+                  </p>
+                </details>
+
+                {mesaDestino !== "apenas_registrar" ? (
+                  <div className="rounded-lg border border-[var(--border-subtle)] p-3">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                      <IconFlag className="h-3.5 w-3.5" />
+                      <span>Prioridade e manejo na fila (opcional — vazio = Normal)</span>
+                    </span>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {PRIORIDADES_FILA.map((p) => {
+                        const active = newPrioridades.includes(p.value);
+                        return (
+                          <button
+                            key={p.value}
+                            type="button"
+                            onClick={() =>
+                              togglePriority(
+                                newPrioridades,
+                                p.value,
+                                setNewPrioridades
+                              )
+                            }
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                              active
+                                ? p.nivel === "urgente"
+                                  ? "border-red-500 bg-red-600 text-white"
+                                  : "border-amber-500 bg-amber-600 text-white"
+                                : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
                 {/* Indicador */}
                 <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1058,6 +1616,28 @@ export function RecepcaoTab({
 
                   {indicadorModo === "fixo" ? (
                     <div className="space-y-2">
+                      {indicadoresEngajados.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                            <IconStar className="h-3 w-3 text-amber-500" />
+                            <span>Engajados:</span>
+                          </span>
+                          {indicadoresEngajados.map((ind) => (
+                            <button
+                              key={ind.id}
+                              type="button"
+                              onClick={() => setIndicadorId(ind.id)}
+                              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                                indicadorId === ind.id
+                                  ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                                  : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--brand-primary)]"
+                              }`}
+                            >
+                              {ind.nome}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
                       <div className="flex gap-2">
                         <Select
                           value={indicadorId}
@@ -1070,6 +1650,7 @@ export function RecepcaoTab({
                           {indicadores.map((ind) => (
                             <option key={ind.id} value={ind.id}>
                               {ind.nome}
+                              {ind.engajado ? " (Engajado)" : ""}
                             </option>
                           ))}
                         </Select>
@@ -1084,23 +1665,36 @@ export function RecepcaoTab({
                       </div>
 
                       {showNovoIndicador ? (
-                        <div className="flex gap-2">
-                          <Input
-                            value={novoIndicadorNome}
-                            onChange={(e) =>
-                              setNovoIndicadorNome(e.target.value)
-                            }
-                            placeholder="Nome do novo indicador fixo"
-                            className="flex-1"
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={criandoIndicador}
-                            onClick={() => void handleCreateIndicadorRapido()}
-                          >
-                            {criandoIndicador ? "Salvando..." : "Salvar"}
-                          </Button>
+                        <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)]/40 p-2.5">
+                          <div className="flex gap-2">
+                            <Input
+                              value={novoIndicadorNome}
+                              onChange={(e) =>
+                                setNovoIndicadorNome(e.target.value)
+                              }
+                              placeholder="Nome do novo indicador fixo"
+                              className="flex-1"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={criandoIndicador}
+                              onClick={() => void handleCreateIndicadorRapido()}
+                            >
+                              {criandoIndicador ? "Salvando..." : "Salvar"}
+                            </Button>
+                          </div>
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+                            <input
+                              type="checkbox"
+                              checked={novoIndicadorEngajado}
+                              onChange={(e) =>
+                                setNovoIndicadorEngajado(e.target.checked)
+                              }
+                              className="h-3.5 w-3.5 rounded border-[var(--border-strong)]"
+                            />
+                            <span>Marcar como indicador engajado (atalho rápido)</span>
+                          </label>
                         </div>
                       ) : null}
                     </div>
@@ -1190,11 +1784,11 @@ export function RecepcaoTab({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Aguardando na Recepcao ({aguardando.length})
+                  Aguardando na Recepção ({aguardando.length})
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Ordem de chegada (FIFO). Clique no icone de balao para ver a
-                  observacao da recepcao.
+                  Ordenação automática (Urgentes, 60+ Preferencial e ordem de
+                  chegada). Clique no ícone de mensagem para abrir os Registros.
                 </p>
               </div>
               <Button
@@ -1218,11 +1812,22 @@ export function RecepcaoTab({
                     item.cliente_data_nascimento
                   );
                   const hasObs = Boolean(item.observacao_recepcao?.trim());
+                  const nivelPrio = getPrioridadeNivel(item.prioridades);
+                  const prioBorder =
+                    nivelPrio === "urgente"
+                      ? "border-l-4 border-l-red-500"
+                      : nivelPrio === "preferencial"
+                        ? "border-l-4 border-l-amber-500"
+                        : "";
+                  const waUrl = buildWhatsAppUrl(item.cliente_telefone);
+                  const ultimaEtapaMeta = getEtapaDesfechoMeta(
+                    item.ultima_etapa_cliente
+                  );
 
                   return (
                     <div
                       key={item.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm transition hover:bg-[var(--surface-muted)]/50"
+                      className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm transition hover:bg-[var(--surface-muted)]/50 ${prioBorder}`}
                     >
                       <div className="min-w-[220px] flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1237,17 +1842,49 @@ export function RecepcaoTab({
                               ({idade} anos)
                             </span>
                           ) : null}
+                          {(item.prioridades ?? []).slice(0, 2).map((p) => (
+                            <Badge
+                              key={p}
+                              tone={
+                                nivelPrio === "urgente" ? "danger" : "warning"
+                              }
+                            >
+                              {getPrioridadeLabel(p)}
+                            </Badge>
+                          ))}
+                          {ultimaEtapaMeta ? (
+                            <Badge tone={ultimaEtapaMeta.tone}>
+                              Última etapa: {ultimaEtapaMeta.shortLabel}
+                            </Badge>
+                          ) : null}
                         </div>
-                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
                           <span className="font-mono">
                             {cpfMap?.[item.cliente_id] ??
                               item.cliente_cpf_mascarado}
                           </span>
-                          {item.cliente_telefone
-                            ? ` · ${item.cliente_telefone}`
-                            : ""}
+                          {item.cliente_telefone ? (
+                            <>
+                              <span>· {item.cliente_telefone}</span>
+                              {waUrl ? (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Abrir conversa no WhatsApp"
+                                  aria-label={`Abrir WhatsApp de ${item.cliente_nome}`}
+                                  className="inline-flex items-center text-emerald-500 transition hover:text-emerald-400"
+                                >
+                                  <IconWhatsApp className="h-3.5 w-3.5" />
+                                </a>
+                              ) : null}
+                            </>
+                          ) : null}
                           {item.cliente_indicador_nome
-                            ? ` · Ind.: ${item.cliente_indicador_nome}`
+                            ? `· Ind.: ${item.cliente_indicador_nome}`
+                            : ""}
+                          {item.possui_representante && item.representante_nome
+                            ? `· Rep.: ${item.representante_nome}`
                             : ""}
                         </p>
                       </div>
